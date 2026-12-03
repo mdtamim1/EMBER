@@ -1,4 +1,4 @@
-name: Build EMBER Android APK
+name: Build EMBER Android Release
 
 on:
   workflow_dispatch:
@@ -9,6 +9,9 @@ on:
       - 'android/**'
       - 'capacitor.config.ts'
       - 'capacitor-web/**'
+      - 'lib/capacitor.ts'
+      - 'lib/haptics.ts'
+      - 'components/**'
       - 'package.json'
       - '.github/workflows/build-android-apk.yml'
 
@@ -16,7 +19,7 @@ permissions:
   contents: write
 
 jobs:
-  build-apk:
+  build-android-release:
     runs-on: ubuntu-latest
 
     steps:
@@ -75,34 +78,71 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Build Debug APK
+      - name: Configure Android Release Signing
+        env:
+          KEYSTORE_B64: ${{ secrets.EMBER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.EMBER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.EMBER_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.EMBER_KEY_PASSWORD }}
+        run: |
+          VERSION_CODE=$((${{ github.run_number }} + 10))
+          echo "EMBER_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "EMBER_VERSION_NAME=1.1.${{ github.run_number }}" >> "$GITHUB_ENV"
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            KS_PATH="${RUNNER_TEMP}/ember-release.keystore"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            echo "EMBER_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "EMBER_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "EMBER_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "EMBER_KEY_PASSWORD=${KEY_PASS:-$KEYSTORE_PASS}" >> "$GITHUB_ENV"
+            echo "EMBER_SIGNING_MODE=production-keystore" >> "$GITHUB_ENV"
+            echo "Configured production release keystore signing."
+          else
+            echo "EMBER_SIGNING_MODE=debug-fallback" >> "$GITHUB_ENV"
+            echo "No EMBER_KEYSTORE_BASE64 secret configured; release artifacts will use debug fallback signing until secrets are added."
+          fi
+
+      - name: Build Release APK and Play Store AAB
         working-directory: android
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease bundleRelease --no-daemon
 
-      - name: Package EMBER-android.apk
+      - name: Package Release APK and AAB
         run: |
-          mkdir -p dist-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist-apk/EMBER-android.apk
-          ls -lh dist-apk/EMBER-android.apk
+          mkdir -p dist-android
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          AAB_SRC="android/app/build/outputs/bundle/release/app-release.aab"
+          if [ ! -f "$APK_SRC" ] || [ ! -f "$AAB_SRC" ]; then
+            find android/app/build/outputs -maxdepth 4 -type f
+            exit 1
+          fi
+          cp "$APK_SRC" dist-android/EMBER-release.apk
+          cp "$APK_SRC" dist-android/EMBER-android.apk
+          cp "$AAB_SRC" dist-android/EMBER-playstore.aab
+          ls -lh dist-android/
 
-      - name: Upload APK workflow artifact
+      - name: Upload Release workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: EMBER-android-apk
-          path: dist-apk/EMBER-android.apk
+          name: EMBER-android-release
+          path: dist-android/
           if-no-files-found: error
 
-      - name: Publish latest APK release
+      - name: Publish latest Release APK and AAB
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-android-apk
-          name: EMBER Android APK (Latest)
+          name: EMBER Android Release (APK + AAB)
           body: |
-            Installable EMBER Android APK built from Capacitor (`com.ember.attendance`) targeting `https://ember-cyan-one.vercel.app`.
-            Includes `CAMERA` runtime permission and WebView `onPermissionRequest` grant for front-camera Face Check-In.
-          files: dist-apk/EMBER-android.apk
+            Installable EMBER Android Release (`com.ember.attendance` v${{ env.EMBER_VERSION_NAME }} / build ${{ env.EMBER_VERSION_CODE }}) targeting `https://ember-cyan-one.vercel.app`.
+            - Includes Android hardware Back button navigation + double-back exit, Edge-to-Edge dark `SystemBars`, Capacitor Haptics, Local Shift Notifications, and WebView front-camera permissions.
+            - Signing mode: `${{ env.EMBER_SIGNING_MODE }}` (`EMBER-release.apk` / `EMBER-android.apk` for direct install, `EMBER-playstore.aab` for Google Play Console once release keystore secrets are added).
+          files: |
+            dist-android/EMBER-android.apk
+            dist-android/EMBER-release.apk
+            dist-android/EMBER-playstore.aab
           overwrite_files: true
           make_latest: true

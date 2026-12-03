@@ -38,7 +38,7 @@ export function MobileBottomNav({
     <nav
       aria-label="Staff navigation"
       className={cn(
-        'fixed inset-x-0 bottom-0 z-40 border-t border-[#FF6A1A]/20 bg-[#120C0A]/90 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-2xl',
+        'fixed inset-x-0 bottom-0 z-40 border-t border-[#FF6A1A]/20 bg-[#120C0A]/90 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,var(--safe-area-inset-bottom,0px)))] backdrop-blur-2xl',
         className,
       )}
     >

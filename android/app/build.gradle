@@ -7,14 +7,23 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def releaseStorePath = System.getenv("EMBER_KEYSTORE_PATH")
+def releaseStorePass = System.getenv("EMBER_KEYSTORE_PASSWORD")
+def releaseAliasName = System.getenv("EMBER_KEY_ALIAS")
+def releaseKeyPass = System.getenv("EMBER_KEY_PASSWORD") ?: releaseStorePass
+def hasReleaseKeystore = releaseStorePath && file(releaseStorePath).exists() && releaseStorePass && releaseAliasName
+def envVersionCode = System.getenv("EMBER_VERSION_CODE")
+def envVersionName = System.getenv("EMBER_VERSION_NAME")
+
 android {
     namespace = "com.ember.attendance"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.ember.attendance"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode envVersionCode ? Integer.parseInt(envVersionCode) : 2
+        versionName envVersionName ?: "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,10 +31,24 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    if (hasReleaseKeystore) {
+        signingConfigs {
+            release {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePass
+                keyAlias releaseAliasName
+                keyPassword releaseKeyPass
+                enableV1Signing true
+                enableV2Signing true
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

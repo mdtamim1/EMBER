@@ -49,7 +49,14 @@ export function StaffShell({
       )}
     >
       {/* Top Staff Header */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#0E0908]/85 px-4 py-3 backdrop-blur-xl">
+      <header
+        className={cn(
+          'sticky top-0 z-30 border-b border-white/[0.07] bg-[#0E0908]/85 px-4 pb-3 backdrop-blur-xl',
+          containedPreview
+            ? 'pt-3'
+            : 'pt-[max(0.75rem,env(safe-area-inset-top,var(--safe-area-inset-top,0px)))]',
+        )}
+      >
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
           <Link href="/" className="shrink-0">
             <EmberLogo size="sm" showWordmark subtitle="Staff Portal" />

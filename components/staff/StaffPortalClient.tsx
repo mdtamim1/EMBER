@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatInTimeZone } from 'date-fns-tz';
 import {
@@ -25,6 +25,7 @@ import {
 } from '@/components/shifts/HandoverStatusCards';
 import { useLiveNowMs } from '@/components/shifts/shift-ui-helpers';
 import { StaffShell, type StaffNavKey } from '@/components/shell';
+import { EMBER_NATIVE_BACK_EVENT } from '@/components/shell/CapacitorBridge';
 import { FlameOrb, PageTransition, TiltCard } from '@/components/three';
 import {
   AnimatedCounter,
@@ -37,6 +38,7 @@ import {
 } from '@/components/ui';
 import { computeColleagueBalances, computeStaffDutyHours } from '@/features/ledger';
 import { buildMonthlyAccountingReport } from '@/features/reports';
+import { deliverImmediateNativeNotification, syncShiftLocalReminders } from '@/lib/capacitor';
 import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
 import { formatMinutesAsDuration, getInitials } from '@/lib/utils';
@@ -187,6 +189,55 @@ export function StaffPortalClient({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [coverModalOpen, setCoverModalOpen] = useState(false);
   const [coverModalScheduleId, setCoverModalScheduleId] = useState<string | null>(null);
+  const seenNotifIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    const handleNativeBack = (event: Event) => {
+      if (scannerOpen) {
+        event.preventDefault();
+        setScannerOpen(false);
+        return;
+      }
+      if (coverModalOpen) {
+        event.preventDefault();
+        setCoverModalOpen(false);
+        return;
+      }
+      if (activeTab !== 'home') {
+        event.preventDefault();
+        setActiveTab('home');
+      }
+    };
+
+    window.addEventListener(EMBER_NATIVE_BACK_EVENT, handleNativeBack);
+    return () => window.removeEventListener(EMBER_NATIVE_BACK_EVENT, handleNativeBack);
+  }, [activeTab, coverModalOpen, scannerOpen]);
+
+  useEffect(() => {
+    void syncShiftLocalReminders(schedule, userId);
+  }, [schedule, userId]);
+
+  useEffect(() => {
+    if (seenNotifIdsRef.current === null) {
+      seenNotifIdsRef.current = new Set(notifications.map((n) => n.id));
+      return;
+    }
+
+    const seen = seenNotifIdsRef.current;
+    for (const item of notifications) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        if (!item.read_at) {
+          void deliverImmediateNativeNotification({
+            idKey: item.id,
+            title: item.title,
+            body: item.body,
+            route: '/staff?tab=alerts',
+          });
+        }
+      }
+    }
+  }, [notifications]);
 
   useEmberRealtime({
     channelName: `ember-staff-${userId}`,

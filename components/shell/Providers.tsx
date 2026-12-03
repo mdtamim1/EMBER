@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import { EmberField, PerformanceProvider } from '@/components/three';
 import { ToastProvider } from '@/components/ui/Toast';
 import { useServiceWorkerRegistration } from '@/lib/pwa';
+import { CapacitorBridge } from './CapacitorBridge';
 import { SplashScreen } from './SplashScreen';
 
 interface SplashContextValue {
@@ -35,6 +36,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <PerformanceProvider>
       <ToastProvider>
+        <CapacitorBridge />
         <SplashContext.Provider value={splashValue}>
           <div className="ember-grain relative min-h-dvh">
             <EmberField />

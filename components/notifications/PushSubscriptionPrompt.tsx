@@ -3,6 +3,12 @@
 import { useEffect, useState } from 'react';
 import { BellOff, BellRing, CheckCircle2, Smartphone } from 'lucide-react';
 import { Badge, GlassCard, GlowButton, useToast } from '@/components/ui';
+import {
+  deliverImmediateNativeNotification,
+  getNativeNotificationPermission,
+  isNativeApp,
+  requestNativeNotificationPermission,
+} from '@/lib/capacitor';
 import { registerEmberServiceWorker, urlBase64ToUint8Array } from '@/lib/pwa';
 
 type PushState = 'checking' | 'unsupported' | 'denied' | 'unsubscribed' | 'subscribed';
@@ -16,12 +22,28 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
   const [pushState, setPushState] = useState<PushState>('checking');
   const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
   const [deviceCount, setDeviceCount] = useState(0);
+  const [nativeMode, setNativeMode] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
 
     async function inspectPush() {
+      if (isNativeApp()) {
+        if (active) setNativeMode(true);
+        const perm = await getNativeNotificationPermission();
+        if (!active) return;
+        if (perm === 'granted') {
+          setDeviceCount(1);
+          setPushState('subscribed');
+        } else if (perm === 'denied') {
+          setPushState('denied');
+        } else {
+          setPushState('unsubscribed');
+        }
+        return;
+      }
+
       if (
         typeof window === 'undefined' ||
         !('serviceWorker' in navigator) ||
@@ -73,6 +95,38 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
   }, []);
 
   const handleEnablePush = async () => {
+    if (nativeMode) {
+      setBusy(true);
+      try {
+        const perm = await requestNativeNotificationPermission();
+        if (perm !== 'granted') {
+          setPushState(perm === 'denied' ? 'denied' : 'unsubscribed');
+          pushToast({
+            title: 'Notification permission needed',
+            description: 'Enable notifications for EMBER in Android App Info -> Notifications.',
+            variant: 'warning',
+          });
+          return;
+        }
+        setDeviceCount(1);
+        setPushState('subscribed');
+        await deliverImmediateNativeNotification({
+          idKey: `native-test-${Date.now()}`,
+          title: 'EMBER Shift Alerts Activated',
+          body: 'This Android device will notify you 15 min before scheduled shifts.',
+          route: '/staff',
+        });
+        pushToast({
+          title: 'Native Android Alerts Activated',
+          description: '15-minute shift reminders & live handover notifications are ready.',
+          variant: 'success',
+        });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (!vapidPublicKey) {
       pushToast({
         title: 'VAPID public key missing',
@@ -160,6 +214,24 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
     }
   };
 
+  const handleTestNativeNotification = async () => {
+    setBusy(true);
+    try {
+      const ok = await deliverImmediateNativeNotification({
+        idKey: `native-ping-${Date.now()}`,
+        title: 'EMBER Shift Alert Check',
+        body: 'Mobile notifications, vibration, and channel alerts are active.',
+        route: '/staff?tab=alerts',
+      });
+      pushToast({
+        title: ok ? 'Test notification sent to drawer' : 'Unable to send test notification',
+        variant: ok ? 'success' : 'warning',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (pushState === 'checking') {
     return null;
   }
@@ -184,7 +256,7 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
-                Device Web Push Reminders
+                {nativeMode ? 'Android Native Shift Alerts' : 'Device Web Push Reminders'}
               </h3>
               <Badge
                 variant={
@@ -198,9 +270,13 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
                 }
               >
                 {pushState === 'subscribed'
-                  ? `Active (${deviceCount} device${deviceCount === 1 ? '' : 's'})`
+                  ? nativeMode
+                    ? 'Active (Android App)'
+                    : `Active (${deviceCount} device${deviceCount === 1 ? '' : 's'})`
                   : pushState === 'denied'
-                    ? 'Blocked by Browser'
+                    ? nativeMode
+                      ? 'Blocked in App Settings'
+                      : 'Blocked by Browser'
                     : pushState === 'unsupported'
                       ? 'HTTPS / PWA Required'
                       : 'Setup Recommended'}
@@ -210,7 +286,9 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
               {pushState === 'subscribed'
                 ? '15-minute early shift alerts, handovers, and swaps deliver directly to this device.'
                 : pushState === 'denied'
-                  ? 'Allow Notifications in your browser lock icon / site settings, then reload.'
+                  ? nativeMode
+                    ? 'Open Android Settings -> Apps -> EMBER -> Notifications and allow notifications.'
+                    : 'Allow Notifications in your browser lock icon / site settings, then reload.'
                   : pushState === 'unsupported'
                     ? 'Install on Home Screen (HTTPS/localhost) to receive background Web Push alerts.'
                     : 'Enable instant notifications so you never miss your 15-minute early shift call.'}
@@ -226,13 +304,24 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
             leftIcon={<Smartphone className="h-3.5 w-3.5" />}
             onClick={handleEnablePush}
           >
-            Enable Push Alerts
+            {nativeMode ? 'Enable Native Alerts' : 'Enable Push Alerts'}
           </GlowButton>
         )}
 
-        {pushState === 'subscribed' && (
+        {pushState === 'subscribed' && !nativeMode && (
           <GlowButton variant="secondary" size="sm" loading={busy} onClick={handleDisablePush}>
             Disable on This Device
+          </GlowButton>
+        )}
+
+        {pushState === 'subscribed' && nativeMode && (
+          <GlowButton
+            variant="secondary"
+            size="sm"
+            loading={busy}
+            onClick={handleTestNativeNotification}
+          >
+            Test Alert Banner
           </GlowButton>
         )}
       </div>

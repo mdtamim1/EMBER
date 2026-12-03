@@ -95,7 +95,14 @@ export function AdminShell({
 
       {/* Main Content Column */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-white/[0.07] bg-[#0E0908]/85 px-4 py-3.5 backdrop-blur-xl sm:px-6">
+        <header
+          className={cn(
+            'sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-white/[0.07] bg-[#0E0908]/85 px-4 pb-3.5 backdrop-blur-xl sm:px-6',
+            containedPreview
+              ? 'pt-3.5'
+              : 'pt-[max(0.875rem,env(safe-area-inset-top,var(--safe-area-inset-top,0px)))]',
+          )}
+        >
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"

@@ -13,6 +13,26 @@ const config: CapacitorConfig = {
     backgroundColor: '#0A0706',
     allowMixedContent: false,
   },
+  plugins: {
+    SystemBars: {
+      insetsHandling: 'css',
+      style: 'DARK',
+      hidden: false,
+      initialViewportFitValueHint: 'cover',
+    },
+    SplashScreen: {
+      launchShowDuration: 1200,
+      launchAutoHide: true,
+      launchFadeOutDuration: 280,
+      backgroundColor: '#0A0706',
+      androidSplashResourceName: 'splash',
+      showSpinner: false,
+    },
+    LocalNotifications: {
+      smallIcon: 'ic_stat_ember',
+      iconColor: '#FF6A1A',
+    },
+  },
 };
 
 export default config;
