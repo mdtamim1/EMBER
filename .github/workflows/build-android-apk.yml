@@ -41,13 +41,29 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses and ensure platform 37
+      - name: Prepare Android SDK & Licenses
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" || sdkmanager "platforms;android-37" || true
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using ANDROID_HOME=$SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || ls "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1 || true)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK_DIR"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          PLAT_PKG=$("$SDKMANAGER" --sdk_root="$SDK_DIR" --list 2>/dev/null | grep -oE 'platforms;android-37(\.[0-9]+)?' | head -n 1 || true)
+          PLAT_PKG="${PLAT_PKG:-platforms;android-37}"
+          BT_PKG=$("$SDKMANAGER" --sdk_root="$SDK_DIR" --list 2>/dev/null | grep -oE 'build-tools;3[67]\.[0-9]+\.[0-9]+(-rc[0-9]+)?' | sort -V | tail -n 1 || true)
+          echo "Installing $PLAT_PKG ${BT_PKG:-}"
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" --install "platform-tools" "$PLAT_PKG" ${BT_PKG:+"$BT_PKG"}
+          if [ -d "$SDK_DIR/platforms/android-37.0" ] && [ ! -e "$SDK_DIR/platforms/android-37" ]; then
+            ln -sfn android-37.0 "$SDK_DIR/platforms/android-37"
+          fi
 
       - name: Cache Gradle packages
         uses: actions/cache@v4
