@@ -1,0 +1,20 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Build
+/.next/
+/out/
+/build
+
+# Runtime & env
+.env
+.env*.local
+!.env.example
+
+# Misc
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+.vercel

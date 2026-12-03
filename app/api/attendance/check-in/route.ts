@@ -1,0 +1,442 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import {
+  compareProbeAgainstEnrollment,
+  EMBEDDING_DIMENSION,
+} from '@/features/attendance/biometrics';
+import { hasSupabaseServiceKey } from '@/lib/env';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { loadShopBiometricSettings, uploadPrivateFaceCapture } from '@/server/attendance-service';
+import { requireApiAuth } from '@/server/auth';
+import { deserializeEnrollmentFromStorage } from '@/server/biometrics';
+import { dispatchNotificationWithPush } from '@/server/notifications';
+import { verifyBiometricCaptureFreshness } from '@/server/security';
+import { applyVerifiedCheckInShiftState, runAutoCloseExpiredShifts } from '@/server/shifts';
+import { getCurrentShift, isShopOpen, toDhakaDateKey } from '@/server/time';
+import type { ShiftCode } from '@/types';
+
+const checkInSchema = z.object({
+  embedding: z.array(z.number().finite()).length(EMBEDDING_DIMENSION),
+  photoDataUrl: z.string().min(64),
+  captureNonce: z.string().uuid().optional(),
+  capturedAtMs: z.number().finite().optional(),
+  livenessProof: z.object({
+    blinkDetected: z.boolean(),
+    headTurnDetected: z.boolean(),
+    motionVariance: z.number().min(0),
+    sampleFrames: z.number().int().min(1),
+    durationMs: z.number().min(0),
+  }),
+});
+
+const RETRY_TIPS = [
+  'Face a steady, soft light source (avoid strong backlight behind you).',
+  'Hold your phone at eye level, about 35–45 cm from your face.',
+  'Remove sunglasses or glare and blink naturally inside the glowing ring.',
+];
+
+export async function POST(request: Request) {
+  const auth = await requireApiAuth();
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  if (!hasSupabaseServiceKey()) {
+    return NextResponse.json(
+      {
+        code: 'MISSING_SERVICE_KEY',
+        error:
+          'Server service key is not configured. Add SUPABASE_SERVICE_ROLE_KEY to .env.local from Supabase Dashboard -> Project Settings -> API Keys.',
+      },
+      { status: 503 },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+
+  const parsed = checkInSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Invalid check-in scan payload.', details: parsed.error.flatten() },
+      { status: 400 },
+    );
+  }
+
+  // Always use authoritative server time in Asia/Dhaka
+  const serverNow = new Date();
+  const todayDhaka = toDhakaDateKey(serverNow);
+
+  if (!isShopOpen(serverNow)) {
+    return NextResponse.json(
+      { error: 'Shop is closed on Fridays (Asia/Dhaka). Attendance check-in is disabled.' },
+      { status: 400 },
+    );
+  }
+
+  const admin = createAdminClient();
+  const staffId = auth.session.userId;
+  const settings = await loadShopBiometricSettings(admin);
+
+  // 1. Rate-limit check over recent failed attempts
+  const rateWindowIso = new Date(
+    serverNow.getTime() - settings.rateLimitWindowMinutes * 60_000,
+  ).toISOString();
+  const thirtyMinIso = new Date(serverNow.getTime() - 30 * 60_000).toISOString();
+
+  const { count: recentRateCount } = await admin
+    .from('face_scan_attempts')
+    .select('id', { count: 'exact', head: true })
+    .eq('staff_id', staffId)
+    .in('result', ['mismatch', 'liveness_failed'])
+    .gte('created_at', rateWindowIso);
+
+  if ((recentRateCount ?? 0) >= settings.maxAttemptsPerWindow) {
+    await admin.from('face_scan_attempts').insert({
+      staff_id: staffId,
+      liveness_passed: false,
+      result: 'rate_limited',
+      liveness_reason: 'Exceeded biometric retry rate limit',
+    });
+
+    return NextResponse.json(
+      {
+        matched: false,
+        rateLimited: true,
+        failedCount: recentRateCount ?? settings.maxAttemptsPerWindow,
+        canRequestManualReview: true,
+        error: `Too many failed face attempts. Wait ${settings.rateLimitWindowMinutes} minutes or submit a manual photo review.`,
+        tips: RETRY_TIPS,
+      },
+      { status: 429 },
+    );
+  }
+
+  // 2. Capture freshness & replay protection
+  const { livenessProof, embedding, photoDataUrl, captureNonce, capturedAtMs } = parsed.data;
+  const freshness = verifyBiometricCaptureFreshness(capturedAtMs, serverNow.getTime());
+  if (!freshness.valid) {
+    await admin.from('face_scan_attempts').insert({
+      staff_id: staffId,
+      liveness_passed: false,
+      result: 'liveness_failed',
+      liveness_reason: freshness.reason ?? 'Biometric capture freshness check failed',
+      client_meta: {
+        ...livenessProof,
+        ...(captureNonce ? { captureNonce } : {}),
+        ...(capturedAtMs !== undefined ? { capturedAtMs } : {}),
+      },
+    });
+
+    return NextResponse.json(
+      {
+        matched: false,
+        replayRejected: true,
+        failedCount: 1,
+        canRequestManualReview: false,
+        error: freshness.reason ?? 'Stale biometric capture rejected.',
+        tips: RETRY_TIPS,
+      },
+      { status: 422 },
+    );
+  }
+
+  if (captureNonce) {
+    const { data: replayedAttempt } = await admin
+      .from('face_scan_attempts')
+      .select('id')
+      .eq('staff_id', staffId)
+      .gte('created_at', rateWindowIso)
+      .contains('client_meta', { captureNonce })
+      .limit(1)
+      .maybeSingle();
+
+    if (replayedAttempt) {
+      await admin.from('face_scan_attempts').insert({
+        staff_id: staffId,
+        liveness_passed: false,
+        result: 'liveness_failed',
+        liveness_reason: 'Duplicate captureNonce replay rejected',
+        client_meta: { captureNonce },
+      });
+
+      return NextResponse.json(
+        {
+          matched: false,
+          replayRejected: true,
+          failedCount: 1,
+          canRequestManualReview: false,
+          error: 'Duplicate biometric scan payload detected. Please capture a fresh live scan.',
+          tips: RETRY_TIPS,
+        },
+        { status: 409 },
+      );
+    }
+  }
+
+  // 3. Server-side liveness verification
+  const livenessValid =
+    (livenessProof.blinkDetected || livenessProof.headTurnDetected) &&
+    livenessProof.motionVariance >= 1.0 &&
+    livenessProof.sampleFrames >= 5;
+
+  if (!livenessValid) {
+    await admin.from('face_scan_attempts').insert({
+      staff_id: staffId,
+      liveness_passed: false,
+      result: 'liveness_failed',
+      liveness_reason: 'Missing blink/head-turn or insufficient 3D motion variance',
+      client_meta: {
+        ...livenessProof,
+        ...(captureNonce ? { captureNonce } : {}),
+        ...(capturedAtMs !== undefined ? { capturedAtMs } : {}),
+      },
+    });
+
+    const { count: failCount } = await admin
+      .from('face_scan_attempts')
+      .select('id', { count: 'exact', head: true })
+      .eq('staff_id', staffId)
+      .in('result', ['mismatch', 'liveness_failed'])
+      .gte('created_at', thirtyMinIso);
+
+    const totalFails = failCount ?? 1;
+    return NextResponse.json(
+      {
+        matched: false,
+        livenessFailed: true,
+        failedCount: totalFails,
+        canRequestManualReview: totalFails >= settings.failedAttemptsBeforeManualReview,
+        error: 'Liveness check did not detect a natural blink or head movement.',
+        tips: RETRY_TIPS,
+      },
+      { status: 422 },
+    );
+  }
+
+  // 4. Load staff biometric template & privacy consent server-side (never expose embedding to client)
+  const { data: userRow } = await admin.from('users').select('*').eq('id', staffId).single();
+
+  if (!userRow || !userRow.active) {
+    return NextResponse.json({ error: 'Staff profile is inactive or missing.' }, { status: 403 });
+  }
+
+  if ('biometric_consent_at' in userRow && userRow.biometric_consent_at === null) {
+    return NextResponse.json(
+      {
+        matched: false,
+        consentRequired: true,
+        failedCount: 0,
+        canRequestManualReview: false,
+        error: 'Biometric consent is required before using automated face recognition check-in.',
+        tips: ['Review and accept the EMBER Biometric Privacy Notice to scan live.'],
+      },
+      { status: 403 },
+    );
+  }
+
+  const storedEnrollment = deserializeEnrollmentFromStorage(userRow.face_embedding);
+  if (!storedEnrollment) {
+    await admin.from('face_scan_attempts').insert({
+      staff_id: staffId,
+      liveness_passed: true,
+      result: 'no_enrollment',
+      liveness_reason: 'No 5-angle face template enrolled yet',
+    });
+
+    return NextResponse.json(
+      {
+        matched: false,
+        notEnrolled: true,
+        failedCount: 3,
+        canRequestManualReview: true,
+        error:
+          'Your face has not been enrolled yet. Ask the Shop Owner to enroll your 5 angles, or send a manual photo review.',
+        tips: RETRY_TIPS,
+      },
+      { status: 400 },
+    );
+  }
+
+  // 4. Auto-close expired past shifts & resolve today's shift schedule for this staff member
+  await runAutoCloseExpiredShifts(admin, serverNow);
+
+  const { data: todayRows } = await admin
+    .from('schedule')
+    .select('*')
+    .eq('shift_date', todayDhaka)
+    .eq('is_friday_closed', false)
+    .order('shift_code', { ascending: true });
+
+  const allToday = todayRows ?? [];
+  const currentShift = getCurrentShift(serverNow);
+  const mySchedules = allToday.filter((row) => row.assigned_staff_id === staffId);
+  const targetSchedule =
+    mySchedules.find((row) => row.shift_code === currentShift) ??
+    mySchedules.find((row) => row.status === 'scheduled') ??
+    mySchedules[0] ??
+    null;
+
+  if (!targetSchedule) {
+    return NextResponse.json(
+      {
+        matched: false,
+        error: `No active shift is assigned to you today (${todayDhaka}) in Asia/Dhaka.`,
+        tips: ['Ask the Shop Owner to assign your shift in the Admin Schedule before checking in.'],
+      },
+      { status: 400 },
+    );
+  }
+
+  if (targetSchedule.status !== 'scheduled') {
+    return NextResponse.json(
+      {
+        matched: false,
+        error: `You have already checked in for Shift ${targetSchedule.shift_code} (${targetSchedule.status.replace('_', ' ')}).`,
+        tips: ['Return to the Staff Portal to view your live shift status.'],
+      },
+      { status: 400 },
+    );
+  }
+
+  // 5. Compare probe embedding against stored template on the server
+  const comparison = compareProbeAgainstEnrollment(embedding, storedEnrollment);
+
+  if (comparison.score < settings.faceMatchThreshold) {
+    await admin.from('face_scan_attempts').insert({
+      staff_id: staffId,
+      schedule_id: targetSchedule.id,
+      match_score: comparison.score,
+      liveness_passed: true,
+      result: 'mismatch',
+      liveness_reason: `Below threshold (${settings.faceMatchThreshold})`,
+      client_meta: {
+        bestAngle: comparison.bestAngle,
+        ...(captureNonce ? { captureNonce } : {}),
+      },
+    });
+
+    const { count: failCount } = await admin
+      .from('face_scan_attempts')
+      .select('id', { count: 'exact', head: true })
+      .eq('staff_id', staffId)
+      .in('result', ['mismatch', 'liveness_failed'])
+      .gte('created_at', thirtyMinIso);
+
+    const totalFails = failCount ?? 1;
+
+    if (totalFails >= settings.failedAttemptsBeforeManualReview) {
+      const { data: admins } = await admin
+        .from('users')
+        .select('id')
+        .eq('role', 'admin')
+        .eq('active', true);
+
+      if (admins && admins.length > 0) {
+        await Promise.all(
+          admins.map((a) =>
+            dispatchNotificationWithPush({
+              db: admin,
+              userId: a.id,
+              type: 'failed_face_scan',
+              title: `Repeated Face Scan Failures (${userRow.name})`,
+              body: `${userRow.name} failed ${totalFails} face scans (last score ${(comparison.score * 100).toFixed(1)}%). Manual review may follow.`,
+              url: '/admin',
+            }),
+          ),
+        );
+      }
+    }
+
+    return NextResponse.json(
+      {
+        matched: false,
+        matchScore: comparison.score,
+        threshold: settings.faceMatchThreshold,
+        failedCount: totalFails,
+        canRequestManualReview: totalFails >= settings.failedAttemptsBeforeManualReview,
+        error: `Face match score (${(comparison.score * 100).toFixed(1)}%) was below the ${(settings.faceMatchThreshold * 100).toFixed(0)}% threshold.`,
+        tips: RETRY_TIPS,
+      },
+      { status: 422 },
+    );
+  }
+
+  // 6. Match succeeded -> upload private photo, insert attendance, run Phase 4 shift engine
+  try {
+    const { path: storagePath, signedUrl } = await uploadPrivateFaceCapture(
+      admin,
+      staffId,
+      'checkin',
+      photoDataUrl,
+    );
+
+    const shiftCode = targetSchedule.shift_code as ShiftCode;
+
+    const { data: createdAttendance, error: attErr } = await admin
+      .from('attendance')
+      .insert({
+        staff_id: staffId,
+        schedule_id: targetSchedule.id,
+        check_in_time: serverNow.toISOString(),
+        photo_url: storagePath,
+        match_score: comparison.score,
+        status: 'pending',
+        is_manual_review: false,
+      })
+      .select('*')
+      .single();
+
+    if (attErr || !createdAttendance) {
+      throw new Error(attErr?.message ?? 'Failed to insert attendance record.');
+    }
+
+    const shiftOutcome = await applyVerifiedCheckInShiftState({
+      db: admin,
+      staffId,
+      staffName: userRow.name,
+      attendanceId: createdAttendance.id,
+      targetSchedule,
+      allTodaySchedules: allToday,
+      serverNow,
+      matchScore: comparison.score,
+    });
+
+    await admin.from('face_scan_attempts').insert({
+      staff_id: staffId,
+      schedule_id: targetSchedule.id,
+      match_score: comparison.score,
+      liveness_passed: true,
+      result: 'matched',
+      photo_path: storagePath,
+      client_meta: {
+        bestAngle: comparison.bestAngle,
+        ...livenessProof,
+        ...(captureNonce ? { captureNonce } : {}),
+        ...(capturedAtMs !== undefined ? { capturedAtMs } : {}),
+      },
+    });
+
+    return NextResponse.json({
+      matched: true,
+      attendanceId: createdAttendance.id,
+      shiftCode,
+      status: shiftOutcome.attendanceStatus,
+      shiftStatus: shiftOutcome.shiftStatus,
+      checkInTime: createdAttendance.check_in_time,
+      matchScore: comparison.score,
+      threshold: settings.faceMatchThreshold,
+      photoSignedUrl: signedUrl,
+      waitingForHandover: shiftOutcome.waitingForHandover,
+      isLate: shiftOutcome.isLate,
+      lateMinutes: shiftOutcome.lateMinutes,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to save attendance record.';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

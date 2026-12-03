@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
+  "crons": [
+    {
+      "path": "/api/notifications/scheduler",
+      "schedule": "45 0 * * *"
+    },
+    {
+      "path": "/api/swaps/expire",
+      "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/shifts/auto-close",
+      "schedule": "5 16 * * *"
+    }
+  ]
+}

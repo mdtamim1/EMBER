@@ -1,0 +1,621 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { formatInTimeZone } from 'date-fns-tz';
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Eye,
+  Flame,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import { Badge, GlassCard, GlowButton, Input } from '@/components/ui';
+import { SHOP_TIMEZONE } from '@/lib/constants';
+import {
+  captureVideoFrameAsJpeg,
+  LivenessTracker,
+  mapCameraError,
+  requestFrontCameraStream,
+  stopMediaStream,
+  type CameraErrorInfo,
+} from '@/features/attendance';
+import { detectFaceFromVideo, loadFaceModels } from '@/features/attendance/face-engine';
+import { cn } from '@/lib/utils';
+import { BiometricConsentScreen } from './BiometricConsentScreen';
+import { EmberParticleBurst } from './EmberParticleBurst';
+
+type ScannerPhase =
+  | 'initializing'
+  | 'scanning'
+  | 'submitting'
+  | 'success'
+  | 'failed'
+  | 'manual_submitted'
+  | 'camera_error';
+
+interface CheckInSuccessResult {
+  attendanceId: string;
+  shiftCode: string;
+  status: string;
+  checkInTime: string;
+  matchScore: number;
+  photoSignedUrl: string | null;
+  waitingForHandover: boolean;
+}
+
+interface CheckInFailureResult {
+  error: string;
+  matchScore?: number;
+  threshold?: number;
+  failedCount: number;
+  canRequestManualReview: boolean;
+  tips: string[];
+}
+
+interface FaceCheckInScannerProps {
+  open: boolean;
+  hasBiometricConsent?: boolean;
+  onConsentGranted?: () => void;
+  onClose: () => void;
+  onSuccessComplete: () => void;
+}
+
+export function FaceCheckInScanner({
+  open,
+  hasBiometricConsent = true,
+  onConsentGranted,
+  onClose,
+  onSuccessComplete,
+}: FaceCheckInScannerProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const trackerRef = useRef(new LivenessTracker());
+  const loopActiveRef = useRef(false);
+  const submittingRef = useRef(false);
+  const [consentedLocally, setConsentedLocally] = useState(false);
+  const effectiveConsent = hasBiometricConsent || consentedLocally;
+
+  const [phase, setPhase] = useState<ScannerPhase>('initializing');
+  const [statusPrompt, setStatusPrompt] = useState('Starting front camera & biometric engine...');
+  const [livenessProgress, setLivenessProgress] = useState(10);
+  const [faceDetected, setFaceDetected] = useState(false);
+  const [blinkOk, setBlinkOk] = useState(false);
+  const [turnOk, setTurnOk] = useState(false);
+  const [cameraError, setCameraError] = useState<CameraErrorInfo | null>(null);
+  const [successResult, setSuccessResult] = useState<CheckInSuccessResult | null>(null);
+  const [failureResult, setFailureResult] = useState<CheckInFailureResult | null>(null);
+  const [manualNote, setManualNote] = useState('');
+  const [manualPhotoUrl, setManualPhotoUrl] = useState<string | null>(null);
+  const [submittingManual, setSubmittingManual] = useState(false);
+
+  const teardownCamera = useCallback(() => {
+    loopActiveRef.current = false;
+    stopMediaStream(streamRef.current);
+    streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }, []);
+
+  const submitAutomatedScan = useCallback(
+    async (embedding: number[], photoDataUrl: string) => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      setPhase('submitting');
+      setStatusPrompt('Verifying face embedding on server...');
+
+      const livenessProof = trackerRef.current.getProof();
+      teardownCamera();
+
+      try {
+        const captureNonce =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : undefined;
+        const capturedAtMs = Date.now();
+        const res = await fetch('/api/attendance/check-in', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            embedding,
+            photoDataUrl,
+            livenessProof,
+            ...(captureNonce ? { captureNonce } : {}),
+            capturedAtMs,
+          }),
+        });
+
+        const payload = await res.json();
+
+        if (res.ok && payload.matched) {
+          if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+            try {
+              navigator.vibrate([25, 40, 25]);
+            } catch {
+              // Ignore unsupported vibration
+            }
+          }
+          setSuccessResult({
+            attendanceId: payload.attendanceId,
+            shiftCode: payload.shiftCode,
+            status: payload.status,
+            checkInTime: payload.checkInTime,
+            matchScore: payload.matchScore,
+            photoSignedUrl: payload.photoSignedUrl ?? photoDataUrl,
+            waitingForHandover: Boolean(payload.waitingForHandover),
+          });
+          setPhase('success');
+          onSuccessComplete();
+          return;
+        }
+
+        setManualPhotoUrl(photoDataUrl);
+        setFailureResult({
+          error: payload.error ?? 'Face did not verify cleanly.',
+          matchScore: payload.matchScore,
+          threshold: payload.threshold,
+          failedCount: payload.failedCount ?? 1,
+          canRequestManualReview: Boolean(payload.canRequestManualReview),
+          tips: payload.tips ?? [
+            'Move toward bright, even light.',
+            'Keep your face centered inside the glowing fire ring.',
+          ],
+        });
+        setPhase('failed');
+      } catch (err) {
+        setManualPhotoUrl(photoDataUrl);
+        setFailureResult({
+          error: err instanceof Error ? err.message : 'Network error during verification.',
+          failedCount: 1,
+          canRequestManualReview: false,
+          tips: ['Check your mobile signal and tap Retry Scan.'],
+        });
+        setPhase('failed');
+      } finally {
+        submittingRef.current = false;
+      }
+    },
+    [onSuccessComplete, teardownCamera],
+  );
+
+  const startScannerSession = useCallback(async () => {
+    teardownCamera();
+    trackerRef.current.reset();
+    submittingRef.current = false;
+
+    setPhase('initializing');
+    setCameraError(null);
+    setSuccessResult(null);
+    setFailureResult(null);
+    setFaceDetected(false);
+    setBlinkOk(false);
+    setTurnOk(false);
+    setLivenessProgress(12);
+    setStatusPrompt('Opening front camera & warming biometric models...');
+
+    try {
+      const [stream] = await Promise.all([requestFrontCameraStream(), loadFaceModels()]);
+      streamRef.current = stream;
+
+      if (!videoRef.current) return;
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
+
+      setPhase('scanning');
+      setStatusPrompt('Position your face in the ring and blink naturally');
+      loopActiveRef.current = true;
+
+      const scanTick = async () => {
+        if (!loopActiveRef.current || submittingRef.current || !videoRef.current) return;
+
+        try {
+          const detected = await detectFaceFromVideo(videoRef.current);
+          if (!loopActiveRef.current || submittingRef.current) return;
+
+          if (!detected) {
+            setFaceDetected(false);
+            setStatusPrompt('Center your face inside the glowing ring');
+            setLivenessProgress((prev) => Math.max(15, prev - 4));
+          } else {
+            setFaceDetected(true);
+            const liveness = trackerRef.current.update(detected.pose);
+            setBlinkOk(liveness.blinkDetected);
+            setTurnOk(liveness.headTurnDetected);
+            setLivenessProgress(liveness.progress);
+            setStatusPrompt(liveness.prompt);
+
+            if (liveness.passed && detected.detectionScore >= 0.52 && videoRef.current) {
+              const photoDataUrl = captureVideoFrameAsJpeg(videoRef.current);
+              await submitAutomatedScan(detected.embedding, photoDataUrl);
+              return;
+            }
+          }
+        } catch {
+          // Skip transient video frame glitch and continue polling
+        }
+
+        if (loopActiveRef.current && !submittingRef.current) {
+          window.setTimeout(scanTick, 170);
+        }
+      };
+
+      window.setTimeout(scanTick, 220);
+    } catch (err) {
+      teardownCamera();
+      setCameraError(mapCameraError(err));
+      setPhase('camera_error');
+    }
+  }, [submitAutomatedScan, teardownCamera]);
+
+  useEffect(() => {
+    if (!open || !effectiveConsent) {
+      teardownCamera();
+      return;
+    }
+    startScannerSession();
+    return () => {
+      teardownCamera();
+    };
+  }, [open, effectiveConsent, startScannerSession, teardownCamera]);
+
+  const handleManualReviewSubmit = async () => {
+    if (!manualPhotoUrl) return;
+    setSubmittingManual(true);
+
+    try {
+      const res = await fetch('/api/attendance/manual-review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ photoDataUrl: manualPhotoUrl, note: manualNote }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload.error ?? 'Failed to submit manual review.');
+      }
+      setPhase('manual_submitted');
+      onSuccessComplete();
+    } catch (err) {
+      setFailureResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              error: err instanceof Error ? err.message : 'Manual review failed.',
+            }
+          : null,
+      );
+    } finally {
+      setSubmittingManual(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Automated Face Check-In"
+      className="fixed inset-0 z-[90] flex flex-col bg-[#0A0706] text-[#FFF7F2]"
+    >
+      {/* Top Bar */}
+      <div className="relative z-20 flex items-center justify-between border-b border-white/[0.08] bg-[#0A0706]/85 px-4 py-3 backdrop-blur-xl">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#FF6A1A]/18 text-[#FFB347]">
+            <Flame className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="font-display text-sm font-bold text-[#FFF7F2]">EMBER Face Check-In</p>
+            <p className="text-[11px] text-[#9B8A82]">Automatic liveness &amp; biometric match</p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            teardownCamera();
+            onClose();
+          }}
+          aria-label="Close scanner"
+          className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-[#D7C7BF] transition hover:border-[#FF6A1A]/50 hover:text-[#FFF7F2]"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      {/* Main Viewport */}
+      <div className="relative flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-6">
+        {!effectiveConsent ? (
+          <BiometricConsentScreen
+            onConsented={() => {
+              setConsentedLocally(true);
+              onConsentGranted?.();
+            }}
+            onCancel={() => {
+              teardownCamera();
+              onClose();
+            }}
+          />
+        ) : null}
+
+        {effectiveConsent &&
+          (phase === 'initializing' || phase === 'scanning' || phase === 'submitting') && (
+            <div className="flex w-full max-w-md flex-col items-center space-y-6">
+              {/* 3D-Styled Scanning Ring & Camera Viewport */}
+              <div className="relative flex h-80 w-72 items-center justify-center sm:h-96 sm:w-80">
+                {/* Animated fire conic progress ring */}
+                <div
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute inset-0 rounded-[46%] p-[3px] transition-all duration-300',
+                    faceDetected
+                      ? 'shadow-[0_0_52px_rgba(255,106,26,0.58)]'
+                      : 'shadow-[0_0_24px_rgba(255,106,26,0.22)]',
+                  )}
+                  style={{
+                    background: `conic-gradient(#FFB347 ${livenessProgress * 3.6}deg, rgba(255,106,26,0.16) 0deg)`,
+                  }}
+                >
+                  <div className="h-full w-full rounded-[45%] bg-[#0A0706]" />
+                </div>
+
+                {/* Live mirrored front video */}
+                <div className="relative h-[calc(100%-14px)] w-[calc(100%-14px)] overflow-hidden rounded-[44%] border border-[#FF6A1A]/30 bg-[#140F0D]">
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted
+                    autoPlay
+                    className="h-full w-full -scale-x-100 object-cover"
+                  />
+
+                  {/* Scanning horizontal laser sweep */}
+                  {phase === 'scanning' && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 animate-pulse bg-gradient-to-r from-transparent via-[#FFB347] to-transparent opacity-80"
+                    />
+                  )}
+
+                  {phase !== 'scanning' && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 backdrop-blur-sm">
+                      <Flame className="h-9 w-9 animate-pulse text-[#FF6A1A]" />
+                      <p className="mt-2 text-xs font-medium text-[#FFF7F2]">
+                        {phase === 'initializing' ? 'Starting Camera...' : 'Verifying on Server...'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Live Status & Liveness Indicators */}
+              <div className="w-full space-y-3 text-center">
+                <p className="font-display text-base font-semibold text-[#FFF7F2]">
+                  {statusPrompt}
+                </p>
+
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Badge variant={faceDetected ? 'on_duty' : 'neutral'} pulse={faceDetected}>
+                    {faceDetected ? 'Face Locked' : 'Looking for Face'}
+                  </Badge>
+                  <Badge
+                    variant={blinkOk || turnOk ? 'approved' : 'waiting'}
+                    icon={<Eye className="h-3 w-3" />}
+                  >
+                    {blinkOk
+                      ? 'Blink Verified'
+                      : turnOk
+                        ? 'Motion Verified'
+                        : 'Blink / Slight Turn'}
+                  </Badge>
+                </div>
+              </div>
+            </div>
+          )}
+
+        {phase === 'success' && successResult && (
+          <div className="relative w-full max-w-md">
+            <GlassCard variant="ember" animatedBorder className="relative space-y-5 text-center">
+              <EmberParticleBurst />
+
+              <div className="relative z-10 flex flex-col items-center gap-3">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-500/18 text-emerald-300">
+                  <CheckCircle2 className="h-8 w-8" />
+                </div>
+
+                <div>
+                  <Badge variant={successResult.waitingForHandover ? 'waiting' : 'on_duty'} pulse>
+                    {successResult.waitingForHandover
+                      ? `Shift ${successResult.shiftCode} · Waiting Handover Approval`
+                      : `Shift ${successResult.shiftCode} · On Duty`}
+                  </Badge>
+                  <h2 className="mt-2 font-display text-2xl font-bold text-[#FFF7F2]">
+                    Check-In Verified
+                  </h2>
+                </div>
+
+                {successResult.photoSignedUrl && (
+                  <div className="overflow-hidden rounded-2xl border border-[#FF6A1A]/40 bg-[#140F0D] p-1 shadow-[0_0_30px_-8px_rgba(255,106,26,0.5)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={successResult.photoSignedUrl}
+                      alt="Verified check-in frame"
+                      className="h-36 w-36 rounded-xl -scale-x-100 object-cover"
+                    />
+                  </div>
+                )}
+
+                <div className="grid w-full grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-[#0A0706]/60 p-3.5 text-left">
+                  <div>
+                    <p className="text-[11px] text-[#9B8A82]">Server Time (Dhaka)</p>
+                    <p className="font-mono text-base font-bold text-[#FFB347]">
+                      {formatInTimeZone(
+                        new Date(successResult.checkInTime),
+                        SHOP_TIMEZONE,
+                        'HH:mm:ss',
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-[#9B8A82]">Face Match Score</p>
+                    <p className="font-mono text-base font-bold text-emerald-300">
+                      {(successResult.matchScore * 100).toFixed(1)}%
+                    </p>
+                  </div>
+                </div>
+
+                <GlowButton
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  onClick={() => {
+                    onClose();
+                  }}
+                >
+                  Back to Staff Portal
+                </GlowButton>
+              </div>
+            </GlassCard>
+          </div>
+        )}
+
+        {phase === 'failed' && failureResult && (
+          <div className="w-full max-w-md space-y-4">
+            <GlassCard
+              variant="elevated"
+              className="space-y-4 border-[#E5231B]/45 bg-gradient-to-b from-[#2A1010]/70 to-[#140F0D]/95"
+            >
+              <div className="flex items-start gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#E5231B]/40 bg-[#E5231B]/18 text-[#FF6B6B]">
+                  <ShieldAlert className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#FFF7F2]">
+                    Scan Did Not Match
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#D7C7BF]">{failureResult.error}</p>
+                </div>
+              </div>
+
+              {failureResult.matchScore !== undefined && failureResult.threshold !== undefined && (
+                <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0A0706]/60 px-3.5 py-2.5 text-xs">
+                  <span className="text-[#9B8A82]">
+                    Score:{' '}
+                    <strong className="text-[#FF6B6B]">
+                      {(failureResult.matchScore * 100).toFixed(1)}%
+                    </strong>
+                  </span>
+                  <span className="text-[#9B8A82]">
+                    Required:{' '}
+                    <strong className="text-[#FFB347]">
+                      {(failureResult.threshold * 100).toFixed(0)}%
+                    </strong>
+                  </span>
+                </div>
+              )}
+
+              <ul className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#0A0706]/50 p-3 text-xs text-[#D7C7BF]">
+                {failureResult.tips.map((tip, idx) => (
+                  <li key={idx}>• {tip}</li>
+                ))}
+              </ul>
+
+              <GlowButton
+                variant="primary"
+                size="lg"
+                fullWidth
+                leftIcon={<RefreshCw className="h-4 w-4" />}
+                onClick={startScannerSession}
+              >
+                Retry Automated Face Scan
+              </GlowButton>
+
+              {failureResult.canRequestManualReview && manualPhotoUrl && (
+                <div className="space-y-3 border-t border-white/10 pt-4">
+                  <Badge variant="waiting">
+                    {failureResult.failedCount} failed attempts · Fallback unlocked
+                  </Badge>
+                  <p className="text-xs text-[#D7C7BF]">
+                    Send this captured photo to the Shop Owner for manual attendance approval:
+                  </p>
+                  <Input
+                    label="Optional Note for Admin"
+                    placeholder="e.g., Shop front light is dim today"
+                    value={manualNote}
+                    onChange={(e) => setManualNote(e.target.value)}
+                  />
+                  <GlowButton
+                    variant="gold"
+                    size="md"
+                    fullWidth
+                    loading={submittingManual}
+                    leftIcon={<Send className="h-4 w-4" />}
+                    onClick={handleManualReviewSubmit}
+                  >
+                    Send Manual Review Request
+                  </GlowButton>
+                </div>
+              )}
+            </GlassCard>
+          </div>
+        )}
+
+        {phase === 'manual_submitted' && (
+          <GlassCard variant="ember" className="w-full max-w-md space-y-4 text-center">
+            <Badge variant="waiting" pulse>
+              Pending Admin Review
+            </Badge>
+            <h2 className="font-display text-xl font-bold text-[#FFF7F2]">Manual Check-In Sent</h2>
+            <p className="text-xs leading-relaxed text-[#D7C7BF]">
+              Your captured photo and server timestamp were sent to the Shop Owner. The Admin Panel
+              will update as soon as it is approved.
+            </p>
+            <GlowButton variant="primary" size="md" fullWidth onClick={onClose}>
+              Return to Staff Portal
+            </GlowButton>
+          </GlassCard>
+        )}
+
+        {phase === 'camera_error' && cameraError && (
+          <GlassCard variant="elevated" className="w-full max-w-md space-y-4 border-[#E5231B]/45">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#E5231B]/18 text-[#FF6B6B]">
+                <AlertTriangle className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#FFF7F2]">
+                  {cameraError.title}
+                </h2>
+                <p className="mt-1 text-xs text-[#D7C7BF]">{cameraError.message}</p>
+              </div>
+            </div>
+
+            <ul className="space-y-1.5 rounded-xl border border-white/[0.08] bg-[#0A0706]/60 p-3 text-xs text-[#D7C7BF]">
+              {cameraError.tips.map((tip, i) => (
+                <li key={i}>• {tip}</li>
+              ))}
+            </ul>
+
+            <div className="flex gap-2.5">
+              <GlowButton variant="ghost" size="md" onClick={onClose}>
+                Cancel
+              </GlowButton>
+              <GlowButton
+                variant="primary"
+                size="md"
+                fullWidth
+                leftIcon={<Camera className="h-4 w-4" />}
+                onClick={startScannerSession}
+              >
+                Retry Camera
+              </GlowButton>
+            </div>
+          </GlassCard>
+        )}
+      </div>
+    </div>
+  );
+}

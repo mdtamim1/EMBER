@@ -1,0 +1,15 @@
+export {
+  computeSwapExpiresAt,
+  evaluateSwapAcceptance,
+  evaluateSwapDecline,
+  hasScheduleOverlapConflict,
+  resolveEffectiveTargetList,
+  shouldSwapAutoExpire,
+  validateSwapCreation,
+  type SwapAcceptResolution,
+  type SwapCreationValidationResult,
+  type SwapDeclineResolution,
+  type SwapOverlapConflictResult,
+  type SwapRequestEntity,
+  type SwapScheduleSlot,
+} from './engine';

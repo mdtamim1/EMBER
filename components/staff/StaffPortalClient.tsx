@@ -1,0 +1,852 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { formatInTimeZone } from 'date-fns-tz';
+import {
+  ArrowLeftRight,
+  ChevronRight,
+  Clock,
+  KeyRound,
+  Radio,
+  Scale,
+  ScanFace,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
+import { FaceCheckInScanner } from '@/components/attendance/FaceCheckInScanner';
+import { PushSubscriptionPrompt } from '@/components/notifications/PushSubscriptionPrompt';
+import { VoiceShiftAlertOverlay } from '@/components/notifications/VoiceShiftAlertOverlay';
+import {
+  HandoverStatusCards,
+  LiveDutyTimerCard,
+  type PendingIncomingHandoverView,
+  type PendingOutgoingHandoverView,
+} from '@/components/shifts/HandoverStatusCards';
+import { useLiveNowMs } from '@/components/shifts/shift-ui-helpers';
+import { StaffShell, type StaffNavKey } from '@/components/shell';
+import { FlameOrb, PageTransition, TiltCard } from '@/components/three';
+import {
+  AnimatedCounter,
+  AvatarFireRing,
+  Badge,
+  EmptyState,
+  GlassCard,
+  GlowButton,
+  useToast,
+} from '@/components/ui';
+import { computeColleagueBalances, computeStaffDutyHours } from '@/features/ledger';
+import { buildMonthlyAccountingReport } from '@/features/reports';
+import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
+import { useEmberRealtime } from '@/lib/supabase/realtime';
+import { formatMinutesAsDuration, getInitials } from '@/lib/utils';
+import type { ShiftCode, UserRole } from '@/types';
+import type { Database } from '@/types/database';
+import { StaffDutyView } from './StaffDutyView';
+import { StaffHoursPanel } from './StaffHoursPanel';
+import { StaffLedgerPanel } from './StaffLedgerPanel';
+import { StaffNotificationsPanel } from './StaffNotificationsPanel';
+import { StaffProfilePanel } from './StaffProfilePanel';
+import { IncomingCoverInvites, RequestCoverModal, StaffSwapHistoryCard } from './StaffSwapsPanel';
+
+type ScheduleRow = Database['public']['Tables']['schedule']['Row'];
+type PublicProfileRow = Database['public']['Tables']['staff_public_profiles']['Row'];
+type FeedRow = Database['public']['Tables']['team_activity_feed']['Row'];
+type LedgerRow = Database['public']['Tables']['ledger_entries']['Row'];
+type NotificationRow = Database['public']['Tables']['notifications']['Row'];
+type SwapRow = Database['public']['Tables']['swap_requests']['Row'];
+
+interface StaffPortalClientProps {
+  userId: string;
+  role: UserRole;
+  profileSynced?: boolean;
+  userName: string;
+  userPhone: string;
+  myPhotoSignedUrl: string | null;
+  hasFaceEnrolled: boolean;
+  faceSampleCount: number;
+  biometricConsentAt: string | null;
+  voiceAlertsEnabled: boolean;
+  voiceReminderText: string;
+  hasPinConfigured: boolean;
+  pinUpdatedAt: string | null;
+  todayDhaka: string;
+  profiles: PublicProfileRow[];
+  schedule: ScheduleRow[];
+  feed: FeedRow[];
+  ledgerEntries: LedgerRow[];
+  notifications: NotificationRow[];
+  latestAttendance: {
+    id: string;
+    checkInTime: string;
+    matchScore: number | null;
+    status: string;
+    isManualReview: boolean;
+    photoSignedUrl: string | null;
+  } | null;
+  pendingOutgoingHandovers: PendingOutgoingHandoverView[];
+  pendingIncomingHandovers: PendingIncomingHandoverView[];
+  handoverTimeoutMinutes: number;
+  swapRequests: SwapRow[];
+}
+
+function getHeroDutyStatus(
+  todayClosed: boolean,
+  primaryShift: ScheduleRow | null,
+): {
+  label: string;
+  variant: 'closed' | 'neutral' | 'waiting' | 'on_duty' | 'approved';
+  orbMode: 'idle' | 'scanning' | 'on_duty';
+  canCheckIn: boolean;
+  ctaLabel: string;
+} {
+  if (todayClosed) {
+    return {
+      label: 'Shop Closed (Friday)',
+      variant: 'closed',
+      orbMode: 'idle',
+      canCheckIn: false,
+      ctaLabel: 'Shop Closed (Friday)',
+    };
+  }
+  if (!primaryShift) {
+    return {
+      label: 'Not Started · No Shift Assigned',
+      variant: 'neutral',
+      orbMode: 'idle',
+      canCheckIn: true,
+      ctaLabel: 'Check In',
+    };
+  }
+  if (primaryShift.status === 'arrived') {
+    return {
+      label: 'Waiting Approval',
+      variant: 'waiting',
+      orbMode: 'scanning',
+      canCheckIn: false,
+      ctaLabel: 'Waiting for Handover Approval',
+    };
+  }
+  if (primaryShift.status === 'on_duty') {
+    return {
+      label: 'On Duty',
+      variant: 'on_duty',
+      orbMode: 'on_duty',
+      canCheckIn: false,
+      ctaLabel: `On Duty · Shift ${primaryShift.shift_code}`,
+    };
+  }
+  if (primaryShift.status === 'handed_over' || primaryShift.status === 'closed') {
+    return {
+      label: 'Done for Today',
+      variant: 'approved',
+      orbMode: 'idle',
+      canCheckIn: false,
+      ctaLabel: `Shift ${primaryShift.shift_code} Done`,
+    };
+  }
+  return {
+    label: 'Not Started',
+    variant: 'neutral',
+    orbMode: 'idle',
+    canCheckIn: true,
+    ctaLabel: `Check In · Shift ${primaryShift.shift_code}`,
+  };
+}
+
+export function StaffPortalClient({
+  userId,
+  role,
+  profileSynced = true,
+  userName,
+  userPhone,
+  myPhotoSignedUrl,
+  hasFaceEnrolled,
+  faceSampleCount,
+  biometricConsentAt,
+  voiceAlertsEnabled,
+  voiceReminderText,
+  hasPinConfigured,
+  pinUpdatedAt,
+  todayDhaka,
+  profiles,
+  schedule,
+  feed,
+  ledgerEntries,
+  notifications,
+  latestAttendance,
+  pendingOutgoingHandovers,
+  pendingIncomingHandovers,
+  handoverTimeoutMinutes,
+  swapRequests,
+}: StaffPortalClientProps) {
+  const router = useRouter();
+  const { pushToast } = useToast();
+  const liveNowMs = useLiveNowMs();
+  const [activeTab, setActiveTab] = useState<StaffNavKey>('home');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [coverModalOpen, setCoverModalOpen] = useState(false);
+  const [coverModalScheduleId, setCoverModalScheduleId] = useState<string | null>(null);
+
+  useEmberRealtime({
+    channelName: `ember-staff-${userId}`,
+    tables: [
+      'attendance',
+      'schedule',
+      'notifications',
+      'team_activity_feed',
+      'handovers',
+      'swap_requests',
+      'ledger_entries',
+    ],
+    onChange: (table) => {
+      pushToast({
+        title: `Live update (${table.replace(/_/g, ' ')})`,
+        description: 'Synced in realtime from Supabase.',
+        variant: 'info',
+        durationMs: 2400,
+      });
+      router.refresh();
+    },
+  });
+
+  const nameById = useMemo(() => new Map(profiles.map((p) => [p.id, p.name])), [profiles]);
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.read_at).length,
+    [notifications],
+  );
+
+  const todayMyShifts = useMemo(
+    () =>
+      schedule.filter((row) => row.shift_date === todayDhaka && row.assigned_staff_id === userId),
+    [schedule, todayDhaka, userId],
+  );
+  const todayClosed = useMemo(
+    () =>
+      schedule.some((row) => row.shift_date === todayDhaka && row.is_friday_closed) ||
+      new Date(`${todayDhaka}T12:00:00+06:00`).getUTCDay() === 5,
+    [schedule, todayDhaka],
+  );
+  const primaryShift = useMemo(
+    () =>
+      todayMyShifts.find((s) => s.status === 'arrived') ??
+      todayMyShifts.find((s) => s.status === 'on_duty') ??
+      todayMyShifts.find((s) => s.status === 'scheduled') ??
+      todayMyShifts[0] ??
+      null,
+    [todayMyShifts],
+  );
+
+  const heroState = getHeroDutyStatus(todayClosed, primaryShift);
+
+  const hoursSummary = useMemo(
+    () =>
+      computeStaffDutyHours({
+        schedule,
+        ledgerEntries,
+        staffId: userId,
+        todayDhaka,
+        now: liveNowMs !== null ? new Date(liveNowMs) : new Date(`${todayDhaka}T12:00:00+06:00`),
+      }),
+    [schedule, ledgerEntries, userId, todayDhaka, liveNowMs],
+  );
+
+  const ledgerPortfolio = useMemo(
+    () =>
+      computeColleagueBalances({ entries: ledgerEntries, staffId: userId, namesById: nameById }),
+    [ledgerEntries, userId, nameById],
+  );
+
+  const myMonthlyRow = useMemo(() => {
+    const report = buildMonthlyAccountingReport({
+      monthKey: todayDhaka.slice(0, 7),
+      staffUsers: [{ id: userId, name: userName, role, active: true }],
+      schedule,
+      ledgerEntries,
+      now: liveNowMs !== null ? new Date(liveNowMs) : new Date(`${todayDhaka}T12:00:00+06:00`),
+    });
+    return report.staffRows.find((r) => r.staffId === userId) ?? null;
+  }, [todayDhaka, userId, userName, role, schedule, ledgerEntries, liveNowMs]);
+
+  const colleagues = useMemo(
+    () => profiles.filter((p) => p.id !== userId && p.role === 'staff' && p.active),
+    [profiles, userId],
+  );
+
+  const eligibleCoverShifts = useMemo(() => {
+    const compareMs = liveNowMs ?? Date.parse(`${todayDhaka}T00:00:00+06:00`);
+    return schedule.filter((row) => {
+      if (row.assigned_staff_id !== userId || row.is_friday_closed || row.status !== 'scheduled') {
+        return false;
+      }
+      const win = SHIFT_WINDOWS[row.shift_code as ShiftCode];
+      const shiftStartMs = Date.parse(`${row.shift_date}T${win.startTime}:00+06:00`);
+      return shiftStartMs > compareMs;
+    });
+  }, [schedule, userId, liveNowMs, todayDhaka]);
+
+  const openCoverModalFor = (scheduleId?: string) => {
+    setCoverModalScheduleId(scheduleId ?? null);
+    setCoverModalOpen(true);
+  };
+
+  return (
+    <>
+      <FaceCheckInScanner
+        open={scannerOpen}
+        hasBiometricConsent={Boolean(biometricConsentAt)}
+        onConsentGranted={() => router.refresh()}
+        onClose={() => setScannerOpen(false)}
+        onSuccessComplete={() => router.refresh()}
+      />
+
+      <RequestCoverModal
+        open={coverModalOpen}
+        onClose={() => setCoverModalOpen(false)}
+        initialScheduleId={coverModalScheduleId}
+        eligibleShifts={eligibleCoverShifts}
+        allSchedule={schedule}
+        colleagues={colleagues}
+        todayDhaka={todayDhaka}
+        onCreated={() => router.refresh()}
+      />
+
+      <VoiceShiftAlertOverlay
+        notifications={notifications}
+        voiceAlertsEnabled={voiceAlertsEnabled}
+        defaultVoiceText={voiceReminderText}
+        onAcknowledgeComplete={() => router.refresh()}
+      />
+
+      <StaffShell
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        staffName={userName}
+        staffInitials={getInitials(userName)}
+        staffPhotoUrl={myPhotoSignedUrl}
+        staffStatus={
+          primaryShift?.status === 'on_duty'
+            ? 'on_duty'
+            : primaryShift?.status === 'arrived'
+              ? 'waiting'
+              : 'idle'
+        }
+        unreadAlerts={unreadCount}
+        canSwitchToAdmin={role === 'admin'}
+        showSignOut
+      >
+        <PageTransition key={activeTab}>
+          {activeTab === 'home' && (
+            <div className="space-y-5">
+              {!profileSynced && (
+                <GlassCard variant="default" className="border-amber-400/35 bg-amber-500/10 p-3.5">
+                  <p className="text-xs leading-relaxed text-amber-100">
+                    <strong className="font-semibold text-[#FFB347]">
+                      Database Profile Setup Needed:
+                    </strong>{' '}
+                    Your Auth account is signed in, but your row in{' '}
+                    <code className="text-[#FFE099]">public.users</code> isn&apos;t created yet. Run{' '}
+                    <code className="text-[#FFE099]">
+                      0011_ember_account_signup_and_session.sql
+                    </code>{' '}
+                    in Supabase SQL Editor (or add{' '}
+                    <code className="text-[#FFE099]">SUPABASE_SERVICE_ROLE_KEY</code> to{' '}
+                    <code className="text-[#FFE099]">.env.local</code>) so check-ins and shifts save
+                    to PostgreSQL.
+                  </p>
+                </GlassCard>
+              )}
+
+              <PushSubscriptionPrompt compact />
+
+              <HandoverStatusCards
+                pendingOutgoing={pendingOutgoingHandovers}
+                pendingIncoming={pendingIncomingHandovers}
+                handoverTimeoutMinutes={handoverTimeoutMinutes}
+                onActionComplete={() => router.refresh()}
+              />
+
+              <IncomingCoverInvites
+                swaps={swapRequests}
+                allSchedule={schedule}
+                userId={userId}
+                namesById={nameById}
+                onActionComplete={() => router.refresh()}
+              />
+
+              {primaryShift?.status === 'on_duty' && primaryShift.actual_start_at && (
+                <LiveDutyTimerCard
+                  shiftCode={primaryShift.shift_code as ShiftCode}
+                  shiftDate={primaryShift.shift_date}
+                  actualStartAtIso={primaryShift.actual_start_at}
+                  isLate={primaryShift.is_late}
+                  lateMinutes={primaryShift.late_minutes}
+                />
+              )}
+
+              <TiltCard variant="ember" animatedBorder>
+                <div className="flex flex-col items-center text-center">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Badge
+                      variant={heroState.variant}
+                      pulse={
+                        primaryShift?.status === 'on_duty' || primaryShift?.status === 'arrived'
+                      }
+                    >
+                      {heroState.label}
+                    </Badge>
+
+                    {!todayClosed && primaryShift && (
+                      <Badge variant="ember">
+                        Shift {primaryShift.shift_code} ·{' '}
+                        {SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].startTime}–
+                        {SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].endTime} BDT
+                      </Badge>
+                    )}
+
+                    <Badge
+                      variant={hasFaceEnrolled ? 'approved' : 'waiting'}
+                      icon={<ShieldCheck className="h-3 w-3" />}
+                    >
+                      {hasFaceEnrolled
+                        ? `Face Enrolled (${faceSampleCount} angles)`
+                        : 'Face Enrollment Pending'}
+                    </Badge>
+                  </div>
+
+                  <div className="my-3">
+                    <FlameOrb mode={heroState.orbMode} size="md" />
+                  </div>
+
+                  <h2 className="font-display text-2xl font-bold text-[#FFF7F2]">
+                    Salam, {userName.split(' ')[0]}
+                  </h2>
+                  <p className="mt-1 text-xs text-[#D7C7BF]">
+                    {primaryShift
+                      ? `${SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].label} (${SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].startTime}–${SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].endTime} BDT)`
+                      : todayClosed
+                        ? 'Friday off — shop closed in Asia/Dhaka'
+                        : 'Personal Staff Portal · Asia/Dhaka'}
+                  </p>
+
+                  {primaryShift && (primaryShift.actual_start_at || primaryShift.actual_end_at) && (
+                    <div className="mt-3 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/10 bg-[#0A0706]/55 px-3 py-1 font-mono text-[11px] text-[#FFE099]">
+                      {primaryShift.actual_start_at && (
+                        <span>
+                          Started{' '}
+                          {formatInTimeZone(
+                            new Date(primaryShift.actual_start_at),
+                            SHOP_TIMEZONE,
+                            'HH:mm',
+                          )}{' '}
+                          BDT
+                        </span>
+                      )}
+                      {primaryShift.actual_end_at && (
+                        <span>
+                          · Ended{' '}
+                          {formatInTimeZone(
+                            new Date(primaryShift.actual_end_at),
+                            SHOP_TIMEZONE,
+                            'HH:mm',
+                          )}{' '}
+                          BDT
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="mt-4 w-full space-y-2.5">
+                    <GlowButton
+                      variant="primary"
+                      size="hero"
+                      fullWidth
+                      disabled={!heroState.canCheckIn}
+                      leftIcon={<ScanFace className="h-6 w-6" />}
+                      onClick={() => setScannerOpen(true)}
+                    >
+                      {heroState.ctaLabel}
+                    </GlowButton>
+
+                    {eligibleCoverShifts.length > 0 && (
+                      <GlowButton
+                        variant="secondary"
+                        size="sm"
+                        fullWidth
+                        leftIcon={<ArrowLeftRight className="h-3.5 w-3.5 text-[#FFB347]" />}
+                        onClick={() =>
+                          openCoverModalFor(
+                            primaryShift?.status === 'scheduled' ? primaryShift.id : undefined,
+                          )
+                        }
+                      >
+                        Request Shift Cover ({eligibleCoverShifts.length} upcoming)
+                      </GlowButton>
+                    )}
+                  </div>
+
+                  {!hasFaceEnrolled && !todayClosed && (
+                    <p className="mt-2.5 text-[11px] text-amber-300">
+                      Ask the Shop Owner to enroll your 5 face angles in Admin → Staff Roster before
+                      automated check-in.
+                    </p>
+                  )}
+
+                  {/* Quick Personal Metrics Navigation Strip */}
+                  <div className="mt-4 grid w-full grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('hours')}
+                      className="cursor-pointer rounded-xl border border-white/10 bg-[#0A0706]/60 p-2.5 text-left transition hover:border-[#FF6A1A]/45"
+                    >
+                      <p className="flex items-center justify-between text-[10px] text-[#9B8A82]">
+                        <span>My Hours</span>
+                        <Clock className="h-3 w-3 text-[#FFB347]" />
+                      </p>
+                      <p className="mt-0.5 font-mono text-sm font-bold text-[#FFF7F2]">
+                        {formatMinutesAsDuration(hoursSummary.weekMinutes)}
+                      </p>
+                      <p className="text-[10px] text-[#9B8A82]">This week</p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('ledger')}
+                      className="cursor-pointer rounded-xl border border-white/10 bg-[#0A0706]/60 p-2.5 text-left transition hover:border-[#FF6A1A]/45"
+                    >
+                      <p className="flex items-center justify-between text-[10px] text-[#9B8A82]">
+                        <span>Net Ledger</span>
+                        <Scale className="h-3 w-3 text-[#FFB347]" />
+                      </p>
+                      <p
+                        className={`mt-0.5 font-mono text-sm font-bold ${
+                          ledgerPortfolio.netBalanceMinutes > 0
+                            ? 'text-emerald-300'
+                            : ledgerPortfolio.netBalanceMinutes < 0
+                              ? 'text-amber-300'
+                              : 'text-[#FFF7F2]'
+                        }`}
+                      >
+                        {ledgerPortfolio.netBalanceMinutes > 0
+                          ? '+'
+                          : ledgerPortfolio.netBalanceMinutes < 0
+                            ? '-'
+                            : ''}
+                        {formatMinutesAsDuration(Math.abs(ledgerPortfolio.netBalanceMinutes))}
+                      </p>
+                      <p className="text-[10px] text-[#9B8A82]">
+                        <AnimatedCounter value={ledgerEntries.length} /> entries
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('profile')}
+                      className="cursor-pointer rounded-xl border border-white/10 bg-[#0A0706]/60 p-2.5 text-left transition hover:border-[#FF6A1A]/45"
+                    >
+                      <p className="flex items-center justify-between text-[10px] text-[#9B8A82]">
+                        <span>Profile &amp; PIN</span>
+                        <KeyRound className="h-3 w-3 text-[#FFB347]" />
+                      </p>
+                      <p className="mt-0.5 font-mono text-xs font-bold text-[#FFF7F2]">
+                        {hasPinConfigured ? 'PIN Active' : 'Set PIN'}
+                      </p>
+                      <p className="truncate text-[10px] text-[#9B8A82]">{userPhone}</p>
+                    </button>
+                  </div>
+                </div>
+              </TiltCard>
+
+              {latestAttendance && (
+                <GlassCard variant="default" className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    {latestAttendance.photoSignedUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={latestAttendance.photoSignedUrl}
+                        alt="Latest check-in photo"
+                        className="h-12 w-12 rounded-xl border border-[#FF6A1A]/35 -scale-x-100 object-cover"
+                      />
+                    ) : (
+                      <AvatarFireRing
+                        name={userName}
+                        initials={getInitials(userName)}
+                        photoUrl={myPhotoSignedUrl}
+                        status="on_duty"
+                        size="md"
+                      />
+                    )}
+                    <div>
+                      <p className="font-display text-xs font-bold text-[#FFF7F2]">
+                        Last Check-In:{' '}
+                        {formatInTimeZone(
+                          new Date(latestAttendance.checkInTime),
+                          SHOP_TIMEZONE,
+                          'dd MMM · HH:mm',
+                        )}
+                      </p>
+                      <p className="text-[11px] text-[#9B8A82]">
+                        {latestAttendance.isManualReview
+                          ? 'Manual photo review'
+                          : latestAttendance.matchScore !== null
+                            ? `Face match ${(latestAttendance.matchScore * 100).toFixed(1)}%`
+                            : 'Biometric check-in'}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge
+                    variant={
+                      latestAttendance.status === 'approved'
+                        ? 'approved'
+                        : latestAttendance.status === 'rejected'
+                          ? 'rejected'
+                          : 'pending'
+                    }
+                  >
+                    {latestAttendance.status}
+                  </Badge>
+                </GlassCard>
+              )}
+
+              <GlassCard variant="default" className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
+                    Team Activity Feed (Live)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('team')}
+                    className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[#FFB347] hover:underline"
+                  >
+                    View all
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {feed.length === 0 ? (
+                  <p className="text-xs text-[#9B8A82]">No team activity recorded yet.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {feed.slice(0, 5).map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0A0706]/50 px-3.5 py-2.5"
+                      >
+                        <div className="flex items-center gap-3">
+                          <AvatarFireRing
+                            name={item.actor_name}
+                            initials={getInitials(item.actor_name)}
+                            status={
+                              item.tone === 'on_duty'
+                                ? 'on_duty'
+                                : item.tone === 'waiting'
+                                  ? 'waiting'
+                                  : 'idle'
+                            }
+                            size="sm"
+                          />
+                          <div>
+                            <p className="text-xs font-semibold text-[#FFF7F2]">
+                              {item.actor_name}
+                            </p>
+                            <p className="text-[11px] text-[#9B8A82]">{item.summary}</p>
+                          </div>
+                        </div>
+                        <span className="font-mono text-[11px] text-[#FFB347]">
+                          {item.shift_code ? `Shift ${item.shift_code}` : item.shift_date}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </GlassCard>
+            </div>
+          )}
+
+          {activeTab === 'duty' && (
+            <div className="space-y-5">
+              <IncomingCoverInvites
+                swaps={swapRequests}
+                allSchedule={schedule}
+                userId={userId}
+                namesById={nameById}
+                onActionComplete={() => router.refresh()}
+              />
+
+              <StaffDutyView
+                schedule={schedule}
+                todayDhaka={todayDhaka}
+                userId={userId}
+                namesById={nameById}
+                onRequestCover={(scheduleId) => openCoverModalFor(scheduleId)}
+              />
+
+              <StaffSwapHistoryCard
+                swaps={swapRequests}
+                userId={userId}
+                namesById={nameById}
+                onOpenRequestModal={() => openCoverModalFor()}
+                onActionComplete={() => router.refresh()}
+              />
+            </div>
+          )}
+
+          {activeTab === 'hours' && (
+            <StaffHoursPanel summary={hoursSummary} monthlyRow={myMonthlyRow} />
+          )}
+
+          {activeTab === 'team' && (
+            <div className="space-y-5">
+              <GlassCard variant="default" className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Radio className="h-4 w-4 text-emerald-400" />
+                    <h3 className="font-display text-base font-bold text-[#FFF7F2]">
+                      Realtime Team Activity
+                    </h3>
+                  </div>
+                  <Badge variant="on_duty" pulse>
+                    Live · Private data hidden
+                  </Badge>
+                </div>
+
+                {feed.length === 0 ? (
+                  <EmptyState
+                    icon={<Radio className="h-5 w-5" />}
+                    title="Quiet floor right now"
+                    description="Check-ins, handover approvals, swaps, and auto-closings stream live here."
+                  />
+                ) : (
+                  <div className="space-y-2.5">
+                    {feed.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#0A0706]/55 px-3.5 py-3"
+                      >
+                        <div className="flex items-start gap-3">
+                          <AvatarFireRing
+                            name={item.actor_name}
+                            initials={getInitials(item.actor_name)}
+                            status={
+                              item.tone === 'on_duty'
+                                ? 'on_duty'
+                                : item.tone === 'waiting'
+                                  ? 'waiting'
+                                  : 'idle'
+                            }
+                            size="sm"
+                          />
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-bold text-[#FFF7F2]">{item.actor_name}</p>
+                              <Badge
+                                variant={
+                                  item.tone === 'on_duty'
+                                    ? 'on_duty'
+                                    : item.tone === 'waiting'
+                                      ? 'waiting'
+                                      : item.tone === 'swapped'
+                                        ? 'swapped'
+                                        : 'rejected'
+                                }
+                              >
+                                {item.event_type.replace(/_/g, ' ')}
+                              </Badge>
+                            </div>
+                            <p className="mt-0.5 text-xs text-[#D7C7BF]">{item.summary}</p>
+                            {item.detail && (
+                              <p className="mt-0.5 text-[11px] text-[#9B8A82]">{item.detail}</p>
+                            )}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right font-mono text-[10px] text-[#9B8A82]">
+                          <p className="text-[#FFB347]">
+                            {item.shift_code ? `Shift ${item.shift_code}` : item.shift_date}
+                          </p>
+                          <p>
+                            {formatInTimeZone(
+                              new Date(item.created_at),
+                              SHOP_TIMEZONE,
+                              'dd MMM HH:mm',
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </GlassCard>
+
+              <GlassCard variant="default" className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Users className="h-4 w-4 text-[#FFB347]" />
+                    <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
+                      Shop Team Directory
+                    </h3>
+                  </div>
+                  <Badge variant="neutral">Phones &amp; Biometrics hidden</Badge>
+                </div>
+                <div className="space-y-2">
+                  {profiles.map((member) => (
+                    <div
+                      key={member.id}
+                      className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0A0706]/55 px-3.5 py-2.5"
+                    >
+                      <div className="flex items-center gap-3">
+                        <AvatarFireRing
+                          name={member.name}
+                          initials={getInitials(member.name)}
+                          photoUrl={member.id === userId ? myPhotoSignedUrl : null}
+                          status={member.role === 'admin' ? 'admin' : 'on_duty'}
+                          size="sm"
+                        />
+                        <div>
+                          <p className="text-sm font-semibold text-[#FFF7F2]">
+                            {member.name} {member.id === userId ? '(You)' : ''}
+                          </p>
+                          <p className="text-[11px] text-[#9B8A82] uppercase">{member.role}</p>
+                        </div>
+                      </div>
+                      <Badge variant={member.role === 'admin' ? 'gold' : 'ember'}>
+                        {member.role}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              </GlassCard>
+            </div>
+          )}
+
+          {activeTab === 'ledger' && <StaffLedgerPanel portfolio={ledgerPortfolio} />}
+
+          {activeTab === 'alerts' && (
+            <StaffNotificationsPanel
+              notifications={notifications}
+              unreadCount={unreadCount}
+              voiceAlertsEnabled={voiceAlertsEnabled}
+              voiceReminderText={voiceReminderText}
+              onRefresh={() => router.refresh()}
+            />
+          )}
+
+          {activeTab === 'profile' && (
+            <StaffProfilePanel
+              userName={userName}
+              userPhone={userPhone}
+              role={role}
+              photoSignedUrl={myPhotoSignedUrl}
+              hasFaceEnrolled={hasFaceEnrolled}
+              faceSampleCount={faceSampleCount}
+              biometricConsentAt={biometricConsentAt}
+              voiceAlertsEnabled={voiceAlertsEnabled}
+              hasPinConfigured={hasPinConfigured}
+              pinUpdatedAt={pinUpdatedAt}
+              onOpenAlertsTab={() => setActiveTab('alerts')}
+              onRefresh={() => router.refresh()}
+            />
+          )}
+        </PageTransition>
+      </StaffShell>
+    </>
+  );
+}

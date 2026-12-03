@@ -1,0 +1,50 @@
+:root {
+  /* Core EMBER surfaces */
+  --ember-bg-obsidian: #0a0706;
+  --ember-bg-charcoal: #140f0d;
+  --ember-bg-elevated: #1c1411;
+  --ember-bg-soft: #261b16;
+
+  /* Fire accents */
+  --ember-orange: #ff6a1a;
+  --ember-flame-red: #e5231b;
+  --ember-gold: #ffb347;
+  --ember-amber-deep: #cc4400;
+
+  /* Typography & neutrals */
+  --ember-text-primary: #fff7f2;
+  --ember-text-secondary: #d7c7bf;
+  --ember-text-muted: #ad9b92;
+  --ember-border-subtle: rgba(255, 140, 80, 0.14);
+  --ember-border-strong: rgba(255, 106, 26, 0.34);
+
+  /* Semantic statuses */
+  --ember-status-duty: #22c55e;
+  --ember-status-waiting: #f59e0b;
+  --ember-status-alert: #ef4444;
+  --ember-status-swap: #38bdf8;
+
+  /* Gradients */
+  --gradient-ember-cta: linear-gradient(135deg, #ffb347 0%, #ff6a1a 46%, #e5231b 100%);
+  --gradient-ember-core: linear-gradient(135deg, #ff6a1a 0%, #e5231b 100%);
+  --gradient-ember-surface: linear-gradient(
+    160deg,
+    rgba(38, 27, 22, 0.78) 0%,
+    rgba(20, 15, 13, 0.88) 55%,
+    rgba(10, 7, 6, 0.94) 100%
+  );
+  --gradient-ember-aura: radial-gradient(
+    circle at 50% 0%,
+    rgba(255, 106, 26, 0.22) 0%,
+    rgba(229, 35, 27, 0.08) 38%,
+    transparent 72%
+  );
+
+  /* Glow shadows */
+  --shadow-ember-card:
+    0 20px 50px -24px rgba(0, 0, 0, 0.88), 0 0 36px -18px rgba(255, 106, 26, 0.22);
+  --shadow-ember-glow:
+    0 12px 32px -8px rgba(255, 106, 26, 0.45), 0 0 24px -4px rgba(229, 35, 27, 0.35);
+  --shadow-gold-glow:
+    0 10px 28px -8px rgba(255, 179, 71, 0.42), 0 0 20px -6px rgba(255, 106, 26, 0.3);
+}
