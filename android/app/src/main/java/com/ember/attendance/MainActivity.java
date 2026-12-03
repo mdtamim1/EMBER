@@ -1,0 +1,122 @@
+package com.ember.attendance;
+
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.webkit.PermissionRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import androidx.activity.EdgeToEdge;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+
+public class MainActivity extends BridgeActivity {
+
+    private static final int REQUEST_EMBER_PERMISSIONS = 1001;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
+        configureWebViewForCamera();
+        requestInitialPermissions();
+    }
+
+    private void configureWebViewForCamera() {
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            return;
+        }
+
+        WebView webView = this.bridge.getWebView();
+        WebSettings settings = webView.getSettings();
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setDomStorageEnabled(true);
+
+        webView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                if (request == null || !isTrustedOrigin(request.getOrigin())) {
+                    if (request != null) {
+                        request.deny();
+                    }
+                    return;
+                }
+
+                List<String> requestedResources = Arrays.asList(request.getResources());
+                boolean needsVideo = requestedResources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+                boolean needsAudio = requestedResources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+
+                boolean hasCamera = !needsVideo
+                    || ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                        == PackageManager.PERMISSION_GRANTED;
+                boolean hasAudio = !needsAudio
+                    || ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED;
+
+                if (hasCamera && hasAudio) {
+                    runOnUiThread(() -> request.grant(request.getResources()));
+                    return;
+                }
+
+                super.onPermissionRequest(request);
+            }
+        });
+    }
+
+    private void requestInitialPermissions() {
+        List<String> missingPermissions = new ArrayList<>();
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            missingPermissions.add(Manifest.permission.CAMERA);
+        }
+
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+
+        if (!missingPermissions.isEmpty()) {
+            ActivityCompat.requestPermissions(
+                this,
+                missingPermissions.toArray(new String[0]),
+                REQUEST_EMBER_PERMISSIONS
+            );
+        }
+    }
+
+    private boolean isTrustedOrigin(Uri origin) {
+        if (origin == null || origin.getHost() == null) {
+            return false;
+        }
+
+        String host = origin.getHost().toLowerCase(Locale.ROOT);
+        if (
+            "ember-cyan-one.vercel.app".equals(host)
+            || "ember-tamim-labs.vercel.app".equals(host)
+            || "localhost".equals(host)
+            || "127.0.0.1".equals(host)
+        ) {
+            return true;
+        }
+
+        if (this.bridge != null && this.bridge.getServerUrl() != null) {
+            Uri serverUri = Uri.parse(this.bridge.getServerUrl());
+            return serverUri != null
+                && serverUri.getHost() != null
+                && serverUri.getHost().toLowerCase(Locale.ROOT).equals(host);
+        }
+
+        return false;
+    }
+}

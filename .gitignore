@@ -18,3 +18,14 @@
 *.tsbuildinfo
 next-env.d.ts
 .vercel
+
+# Capacitor Android build caches
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+*.apk
+
+# Supabase CLI temp metadata
+supabase/.temp/

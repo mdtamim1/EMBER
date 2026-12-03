@@ -6,3 +6,5 @@ next-env.d.ts
 *.docx
 public/icons
 public/models
+android
+capacitor-web
