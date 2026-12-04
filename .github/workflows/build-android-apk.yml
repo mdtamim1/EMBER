@@ -91,7 +91,12 @@ jobs:
 
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
             KS_PATH="${RUNNER_TEMP}/ember-release.keystore"
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KS_PATH"
+            if [ ! -s "$KS_PATH" ]; then
+              echo "Decoded release keystore file is empty."
+              exit 1
+            fi
+            keytool -list -keystore "$KS_PATH" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" > /dev/null
             echo "EMBER_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
             echo "EMBER_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
             echo "EMBER_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"

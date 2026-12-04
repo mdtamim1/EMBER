@@ -26,6 +26,10 @@ android/app/build/
 android/capacitor-cordova-android-plugins/build/
 android/local.properties
 *.apk
+*.aab
+*.keystore
+*.jks
+*.p12
 
 # Supabase CLI temp metadata
 supabase/.temp/
