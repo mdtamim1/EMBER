@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { usePerformance } from '@/components/three';
 import { EmberLogo } from '@/components/ui/EmberLogo';
+import { isNativeApp } from '@/lib/capacitor';
 import { publicEnv } from '@/lib/env';
 import { EMBER_EASE } from '@/lib/motion';
 
@@ -38,7 +39,7 @@ export function SplashScreen({ forceOpen = false, onFinish }: SplashScreenProps)
       setAutoVisible(true);
     }, 0);
 
-    const duration = reducedMotion ? 550 : 1850;
+    const duration = reducedMotion ? 450 : isNativeApp() ? 900 : 1650;
     const hideTimer = window.setTimeout(() => {
       sessionStorage.setItem(SESSION_KEY, '1');
       setAutoVisible(false);

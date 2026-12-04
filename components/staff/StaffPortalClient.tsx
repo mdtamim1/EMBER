@@ -156,6 +156,16 @@ function getHeroDutyStatus(
   };
 }
 
+const REALTIME_UPDATES: Record<string, { title: string; description: string }> = {
+  attendance: { title: 'Attendance Updated', description: 'Check-in status synced.' },
+  schedule: { title: 'Shift Roster Updated', description: 'Upcoming schedule refreshed.' },
+  notifications: { title: 'New Notification', description: 'Check Alerts for details.' },
+  handovers: { title: 'Handover Updated', description: 'Shift handover state refreshed.' },
+  swap_requests: { title: 'Duty Swap Updated', description: 'Swap request status refreshed.' },
+  ledger_entries: { title: 'Hours Ledger Updated', description: 'Duty hour balance updated.' },
+  team_activity_feed: { title: 'Team Activity', description: 'New shop floor update.' },
+};
+
 export function StaffPortalClient({
   userId,
   role,
@@ -251,9 +261,13 @@ export function StaffPortalClient({
       'ledger_entries',
     ],
     onChange: (table) => {
+      const msg = REALTIME_UPDATES[table] ?? {
+        title: 'Status Updated',
+        description: 'Latest shift data synced.',
+      };
       pushToast({
-        title: `Live update (${table.replace(/_/g, ' ')})`,
-        description: 'Synced in realtime from Supabase.',
+        title: msg.title,
+        description: msg.description,
         variant: 'info',
         durationMs: 2400,
       });
@@ -385,6 +399,7 @@ export function StaffPortalClient({
         unreadAlerts={unreadCount}
         canSwitchToAdmin={role === 'admin'}
         showSignOut
+        onPullToRefresh={() => router.refresh()}
       >
         <PageTransition key={activeTab}>
           {activeTab === 'home' && (

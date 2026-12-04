@@ -78,7 +78,7 @@ export function BiometricConsentScreen({ onConsented, onCancel }: BiometricConse
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
           <span>
             <strong className="text-[#FFF7F2]">Live Anti-Spoof Only:</strong> Blink and subtle head
-            turns run live in your browser to reject static photos or screen replays.
+            turns run live on your device to reject static photos or screen replays.
           </span>
         </li>
         <li className="flex items-start gap-2.5">

@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { App } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { WifiOff } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { configureNativeShell, isNativeApp } from '@/lib/capacitor';
+import { triggerHaptic } from '@/lib/haptics';
 
 export const EMBER_NATIVE_BACK_EVENT = 'ember:native-back';
 export const EMBER_APP_RESUMED_EVENT = 'ember:app-resumed';
@@ -17,11 +19,42 @@ export function CapacitorBridge() {
   const router = useRouter();
   const { pushToast } = useToast();
   const lastBackPressMsRef = useRef<number>(0);
+  const [isOffline, setIsOffline] = useState(false);
+
+  useEffect(() => {
+    const syncOffline = () => setIsOffline(!navigator.onLine);
+    const handleOffline = () => setIsOffline(true);
+    const handleOnline = () => {
+      setIsOffline(false);
+      router.refresh();
+    };
+
+    const timer = window.setTimeout(syncOffline, 0);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [router]);
 
   useEffect(() => {
     if (!isNativeApp()) return;
 
+    document.documentElement.classList.add('ember-native-app');
     void configureNativeShell();
+
+    const preventNonInputContextMenu = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"], .select-text')) {
+        return;
+      }
+      event.preventDefault();
+    };
+
+    window.addEventListener('contextmenu', preventNonInputContextMenu);
 
     const handles: PluginListenerHandle[] = [];
     let disposed = false;
@@ -29,13 +62,14 @@ export function CapacitorBridge() {
     async function bindListeners() {
       try {
         const backHandle = await App.addListener('backButton', ({ canGoBack }) => {
+          triggerHaptic('tap');
+
           const backEvent = new CustomEvent(EMBER_NATIVE_BACK_EVENT, { cancelable: true });
           window.dispatchEvent(backEvent);
           if (backEvent.defaultPrevented) {
             return;
           }
 
-          // Close any open modal dialog cleanly before navigating history
           const openDialogClose = document.querySelector<HTMLButtonElement>(
             '[role="dialog"][aria-modal="true"] button[aria-label*="Close" i]',
           );
@@ -52,7 +86,7 @@ export function CapacitorBridge() {
           }
 
           if (!ROOT_EXIT_PATHS.has(pathname)) {
-            router.push('/');
+            router.push('/staff');
             return;
           }
 
@@ -81,7 +115,10 @@ export function CapacitorBridge() {
           try {
             const parsed = new URL(url);
             if (parsed.pathname && parsed.pathname !== '/') {
-              router.push(`${parsed.pathname}${parsed.search}`);
+              const nextPath = parsed.pathname.startsWith('/admin')
+                ? '/staff'
+                : `${parsed.pathname}${parsed.search}`;
+              router.push(nextPath);
             }
           } catch {
             // Ignore malformed custom URL payloads
@@ -117,11 +154,24 @@ export function CapacitorBridge() {
 
     return () => {
       disposed = true;
+      document.documentElement.classList.remove('ember-native-app');
+      window.removeEventListener('contextmenu', preventNonInputContextMenu);
       for (const handle of handles) {
         void handle.remove();
       }
     };
   }, [pushToast, router]);
 
-  return null;
+  if (!isOffline) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="assertive"
+      className="fixed inset-x-3 top-[calc(0.5rem+env(safe-area-inset-top,var(--safe-area-inset-top,0px)))] z-[95] mx-auto flex max-w-md items-center justify-center gap-2 rounded-full border border-[#E5231B]/50 bg-[#1B0C0B]/95 px-4 py-2 text-xs font-semibold text-[#FFE0D6] shadow-lg backdrop-blur-xl"
+    >
+      <WifiOff className="h-3.5 w-3.5 text-[#FF6B6B]" />
+      <span>No internet connection · Waiting to reconnect</span>
+    </div>
+  );
 }

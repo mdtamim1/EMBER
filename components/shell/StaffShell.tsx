@@ -1,12 +1,13 @@
 'use client';
 
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode, type TouchEvent } from 'react';
 import Link from 'next/link';
-import { Bell, Clock, Shield } from 'lucide-react';
+import { Bell, Clock, Flame, RefreshCw, Shield } from 'lucide-react';
 import { AvatarFireRing } from '@/components/ui/AvatarFireRing';
 import { EmberLogo } from '@/components/ui/EmberLogo';
 import { isAndroidAppUserAgent } from '@/lib/app-context';
 import { isNativeApp } from '@/lib/capacitor';
+import { triggerHaptic } from '@/lib/haptics';
 import { cn } from '@/lib/utils';
 import { DhakaClockPill } from './DhakaClockPill';
 import { MobileBottomNav, type StaffNavKey } from './MobileBottomNav';
@@ -24,6 +25,7 @@ interface StaffShellProps {
   canSwitchToAdmin?: boolean;
   showSignOut?: boolean;
   containedPreview?: boolean;
+  onPullToRefresh?: () => void;
   className?: string;
 }
 
@@ -51,6 +53,7 @@ export function StaffShell({
   canSwitchToAdmin = false,
   showSignOut = false,
   containedPreview = false,
+  onPullToRefresh,
   className,
 }: StaffShellProps) {
   const hideAdminInApp = useSyncExternalStore(
@@ -58,9 +61,65 @@ export function StaffShell({
     getAppModeSnapshot,
     getAppModeServerSnapshot,
   );
+  const [pullDistance, setPullDistance] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const crossedThresholdRef = useRef(false);
+
+  const canPull = Boolean(onPullToRefresh) && !containedPreview && !refreshing;
+
+  const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    if (!canPull || window.scrollY > 2 || document.querySelector('[role="dialog"]')) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    crossedThresholdRef.current = false;
+  };
+
+  const handleTouchMove = (event: TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start || !canPull) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) {
+      if (pullDistance > 0) setPullDistance(0);
+      return;
+    }
+    const clamped = Math.min(82, Math.round(dy * 0.45));
+    setPullDistance(clamped);
+    if (clamped >= 56 && !crossedThresholdRef.current) {
+      crossedThresholdRef.current = true;
+      triggerHaptic('tap');
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (!touchStartRef.current) return;
+    touchStartRef.current = null;
+    if (pullDistance >= 56 && onPullToRefresh) {
+      setRefreshing(true);
+      setPullDistance(48);
+      triggerHaptic('success');
+      onPullToRefresh();
+      window.setTimeout(() => {
+        setRefreshing(false);
+        setPullDistance(0);
+      }, 750);
+    } else {
+      setPullDistance(0);
+    }
+  };
 
   return (
     <div
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
       className={cn(
         'relative flex flex-col',
         containedPreview
@@ -167,6 +226,27 @@ export function StaffShell({
           containedPreview ? 'pb-24' : 'pb-28',
         )}
       >
+        {(pullDistance > 12 || refreshing) && (
+          <div
+            className="mb-3 flex items-center justify-center transition-all duration-150"
+            style={{ opacity: refreshing ? 1 : Math.min(1, pullDistance / 52) }}
+          >
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#FF6A1A]/35 bg-[#19100D]/95 px-3.5 py-1.5 text-xs font-medium text-[#FFE099] shadow-lg">
+              {refreshing ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#FF6A1A]" />
+              ) : (
+                <Flame className="h-3.5 w-3.5 text-[#FF6A1A]" />
+              )}
+              <span>
+                {refreshing
+                  ? 'Syncing shifts...'
+                  : pullDistance >= 56
+                    ? 'Release to refresh'
+                    : 'Pull down to refresh'}
+              </span>
+            </div>
+          </div>
+        )}
         {children}
       </main>
 

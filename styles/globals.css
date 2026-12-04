@@ -190,3 +190,65 @@ textarea:focus-visible,
   outline: 2px solid #ffb347;
   outline-offset: 2px;
 }
+
+img,
+svg {
+  -webkit-user-drag: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  html,
+  body {
+    overscroll-behavior-y: contain;
+    scrollbar-width: none;
+  }
+
+  ::-webkit-scrollbar {
+    display: none;
+  }
+
+  body {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'],
+  .select-text {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+  }
+}
+
+html.ember-native-app,
+html.ember-native-app body {
+  overscroll-behavior: none;
+  scrollbar-width: none;
+}
+
+html.ember-native-app ::-webkit-scrollbar {
+  display: none;
+}
+
+html.ember-native-app body {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html.ember-native-app input,
+html.ember-native-app textarea,
+html.ember-native-app [contenteditable='true'],
+html.ember-native-app .select-text {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
+html.ember-native-app * {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}

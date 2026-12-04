@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { Bell, CalendarDays, Flame, Scale, Users } from 'lucide-react';
+import { triggerHaptic } from '@/lib/haptics';
 import { EMBER_SPRING } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
@@ -85,9 +86,12 @@ export function MobileBottomNav({
               <button
                 key={item.key}
                 type="button"
-                onClick={() => onSelectTab(item.key)}
+                onClick={() => {
+                  triggerHaptic('tap');
+                  onSelectTab(item.key);
+                }}
                 aria-current={isActive ? 'page' : undefined}
-                className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A1A] rounded-xl"
+                className="cursor-pointer rounded-xl transition-transform active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A1A]"
               >
                 {content}
               </button>

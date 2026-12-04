@@ -112,7 +112,7 @@ export function StaffNotificationsPanel({
     playFallbackChime();
     pushToast({
       title: 'Played chime fallback',
-      description: 'Speech synthesis is unavailable on this browser.',
+      description: 'Voice alerts unavailable on this device.',
       variant: 'info',
     });
   };
@@ -220,9 +220,7 @@ export function StaffNotificationsPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bell className="h-4 w-4 text-[#FFB347]" />
-            <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
-              Notifications Inbox (RLS-Scoped)
-            </h3>
+            <h3 className="font-display text-sm font-bold text-[#FFF7F2]">Notifications Inbox</h3>
           </div>
           <div className="flex items-center gap-2">
             {unreadCount > 0 && (

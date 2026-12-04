@@ -7,6 +7,7 @@ const config: CapacitorConfig = {
   server: {
     url: 'https://ember-cyan-one.vercel.app/staff',
     cleartext: false,
+    errorPath: 'index.html',
     allowNavigation: ['ember-cyan-one.vercel.app', 'ember-tamim-labs.vercel.app', '*.supabase.co'],
   },
   android: {

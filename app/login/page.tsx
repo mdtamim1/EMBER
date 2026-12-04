@@ -233,27 +233,30 @@ export default function LoginPage() {
     <div className="min-h-dvh text-[#FFF7F2]">
       <header className="border-b border-white/[0.06] bg-[#0A0706]/75 pt-[env(safe-area-inset-top,var(--safe-area-inset-top,0px))] backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
-          <EmberLogo size="sm" subtitle="Account Sign In & Sign Up" />
+          <EmberLogo size="sm" subtitle="Staff Attendance App" />
           <DhakaClockPill />
         </div>
       </header>
 
       <PageTransition>
-        <main className="mx-auto grid max-w-5xl items-center gap-10 px-4 py-10 sm:px-6 lg:grid-cols-[0.95fr_1.05fr] lg:py-16">
+        <main className="mx-auto grid max-w-5xl items-center gap-6 px-4 py-5 sm:gap-10 sm:px-6 sm:py-10 lg:grid-cols-[0.95fr_1.05fr] lg:py-16">
           {/* Left visual hero */}
           <div className="flex flex-col items-center text-center lg:items-start lg:text-left">
             <Badge variant="ember" pulse icon={<Sparkles className="h-3 w-3" />}>
-              Persistent Account Auth · No OTP
+              EMBER Staff Access
             </Badge>
-            <div className="my-4">
+            <div className="my-2 hidden sm:my-4 sm:block">
               <FlameOrb mode={mode === 'signup' ? 'scanning' : 'idle'} size="md" />
             </div>
-            <h1 className="font-display text-3xl font-bold tracking-tight text-[#FFF7F2] sm:text-4xl">
-              {mode === 'login' ? 'Sign in to your account.' : 'Create your staff account.'}
+            <div className="my-2 sm:hidden">
+              <FlameOrb mode={mode === 'signup' ? 'scanning' : 'idle'} size="sm" />
+            </div>
+            <h1 className="font-display text-2xl font-bold tracking-tight text-[#FFF7F2] sm:text-4xl">
+              {mode === 'login' ? 'Sign in to EMBER.' : 'Create your staff account.'}
             </h1>
-            <p className="mt-2 max-w-md text-sm leading-relaxed text-[#D7C7BF]">
-              Sign up once and stay signed in continuously — EMBER remembers your session until you
-              explicitly click Sign Out.
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#D7C7BF] sm:mt-2 sm:text-sm">
+              Sign in once to check in, approve shift handovers, and manage swaps — stays logged in
+              until you confirm Log Out.
             </p>
           </div>
 
@@ -448,9 +451,9 @@ export default function LoginPage() {
               )}
 
               <p className="text-center text-[11px] leading-relaxed text-[#AD9B92]">
-                Only registered EMBER accounts can log in. Create your staff account via{' '}
-                <strong className="text-[#FFF7F2]">Sign Up</strong> above — once signed in, you stay
-                logged in until you manually click Sign Out.
+                Authorized EMBER members only. New staff can register via{' '}
+                <strong className="text-[#FFF7F2]">Sign Up</strong> above — your account remains
+                logged in until you confirm Log Out.
               </p>
             </div>
           </TiltCard>
