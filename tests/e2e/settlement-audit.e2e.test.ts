@@ -46,6 +46,22 @@ function createSettlementMockDb() {
     daily_money_settlements: [],
     money_staff_payouts: [],
     shop_employees: [],
+    google_sheets_sync_config: [
+      {
+        id: 1,
+        enabled: false,
+        spreadsheet_id: '1awFh_RXxt6iXvy-1OC6lY9jolJKamaGVHRf6_hx6meA',
+        spreadsheet_url:
+          'https://docs.google.com/spreadsheets/d/1awFh_RXxt6iXvy-1OC6lY9jolJKamaGVHRf6_hx6meA/edit',
+        webhook_url: '',
+        sync_secret: 'test-secret-001',
+        service_account_json: '',
+        last_synced_at: null,
+        last_synced_month: '',
+        last_sync_status: 'not_configured',
+        last_sync_error: '',
+      },
+    ],
     notifications: [],
     audit_log: [],
   };
@@ -136,8 +152,19 @@ function createSettlementMockDb() {
 
       if (mode === 'upsert') {
         const item = (Array.isArray(payloadData) ? payloadData[0] : payloadData) ?? {};
-        const dateKey = String(item.settlement_date);
         const now = new Date().toISOString();
+        if (tableName === 'google_sheets_sync_config') {
+          const idVal = Number(item.id ?? 1);
+          const existing = list.find((r) => Number(r.id) === idVal);
+          if (existing) {
+            Object.assign(existing, item, { updated_at: now });
+            return { data: [{ ...existing }], error: null };
+          }
+          const rec: DbRow = { id: idVal, created_at: now, updated_at: now, ...item };
+          list.push(rec);
+          return { data: [{ ...rec }], error: null };
+        }
+        const dateKey = String(item.settlement_date);
         const existing = list.find((r) => r.settlement_date === dateKey);
         if (existing) {
           Object.assign(existing, item, { updated_at: now });
@@ -508,5 +535,86 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
     expect(workspace.employeeAccounts[0].totalReceivedBdt).toBe(12000);
     expect(workspace.employeeAccounts[0].remainingSalaryDueBdt).toBe(0);
     expect(workspace.recentAuditLogs).toEqual([]); // Hidden from staff
+    expect(workspace.googleSheetsSync).toBeNull(); // Webhook secret hidden from staff
+  });
+
+  it('automatically syncs Admin daily settlements to configured Google Spreadsheet webhook', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          ok: true,
+          sheetTitle: 'December 2026',
+          rowsWritten: 8,
+        }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      mockState.currentUserId = IDS.staffA;
+      const staffBlockedCfg = await postSettlement(
+        makePost({
+          action: 'configure_google_sheets',
+          spreadsheetInput:
+            'https://docs.google.com/spreadsheets/d/1awFh_RXxt6iXvy-1OC6lY9jolJKamaGVHRf6_hx6meA/edit',
+          webhookUrl: 'https://script.google.com/macros/s/test-deploy/exec',
+          enabled: true,
+        }),
+      );
+      expect(staffBlockedCfg.status).toBe(403);
+
+      mockState.currentUserId = IDS.admin;
+      const todayDhaka = toDhakaDateKey(new Date());
+      const monthKey = todayDhaka.slice(0, 7);
+
+      const cfgRes = await postSettlement(
+        makePost({
+          action: 'configure_google_sheets',
+          spreadsheetInput:
+            'https://docs.google.com/spreadsheets/d/1awFh_RXxt6iXvy-1OC6lY9jolJKamaGVHRf6_hx6meA/edit',
+          webhookUrl: 'https://script.google.com/macros/s/test-deploy/exec',
+          enabled: true,
+          syncMonths: [monthKey],
+        }),
+      );
+      expect(cfgRes.status).toBe(200);
+      const cfgBody = await cfgRes.json();
+      expect(cfgBody.googleSheetsSync.enabled).toBe(true);
+      expect(cfgBody.syncResults[0].synced).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Saving a new daily hishab from Admin triggers automatic sync
+      const saveRes = await postSettlement(
+        makePost({
+          action: 'upsert_daily',
+          settlementDate: todayDhaka,
+          cashInBdt: 1500,
+          bazarBdt: 4000,
+          dailyUtilityBdt: 1000,
+          waterBillBdt: 0,
+          electricityBillBdt: 0,
+          shopRentBdt: 0,
+          employMiscBdt: 1200,
+          todaySavingsBdt: 300,
+          notes: 'Live sync check',
+        }),
+      );
+      expect(saveRes.status).toBe(200);
+      const saveBody = await saveRes.json();
+      expect(saveBody.sheetSync.synced).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      const lastCall = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+      expect(lastCall[0]).toBe('https://script.google.com/macros/s/test-deploy/exec');
+      const sentBody = JSON.parse(String(lastCall[1].body));
+      expect(sentBody.secret).toBe('test-secret-001');
+      expect(sentBody.monthKey).toBe(monthKey);
+      expect(sentBody.values.some((r: unknown[]) => r[0] === todayDhaka && r[1] === 1500)).toBe(
+        true,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

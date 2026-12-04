@@ -18,6 +18,7 @@ import { useEmberRealtime } from '@/lib/supabase/realtime';
 import { cn } from '@/lib/utils';
 import type { MoneySettlementWorkspacePayload } from '@/server/settlement';
 import { DailySettlementFormCard } from './DailySettlementFormCard';
+import { GoogleSheetsSyncModal } from './GoogleSheetsSyncModal';
 import {
   MonthlyCalendarFoldersGrid,
   SettlementAuditChartsPanel,
@@ -68,6 +69,8 @@ export function AdminMoneySettlementPanel({
   const [empSalary, setEmpSalary] = useState('');
   const [empActive, setEmpActive] = useState(true);
   const [savingEmpForm, setSavingEmpForm] = useState(false);
+  const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
+  const [syncingSheetNow, setSyncingSheetNow] = useState(false);
 
   const [payoutModalEmployee, setPayoutModalEmployee] =
     useState<ShopEmployeeAccountMonthlySummary | null>(null);
@@ -139,6 +142,7 @@ export function AdminMoneySettlementPanel({
     staffAccounts,
     recentAuditLogs,
     todayDhaka,
+    googleSheetsSync,
   } = workspace;
 
   const billDays = useMemo(
@@ -192,11 +196,21 @@ export function AdminMoneySettlementPanel({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'Could not save utility bills.');
 
+      const suffix = data.sheetSync?.synced
+        ? ` · Synced to Google Sheet (${data.sheetSync.sheetTitle ?? data.sheetSync.monthKey}).`
+        : '';
       pushToast({
         title: 'Utility & Shop Bills Saved',
-        description: `Updated bills for ${billDate} and synced Utility Total automatically.`,
+        description: `Updated bills for ${billDate} and synced Utility Total automatically.${suffix}`,
         variant: 'success',
       });
+      if (data.sheetSync?.enabled && !data.sheetSync?.synced && data.sheetSync?.message) {
+        pushToast({
+          title: 'Google Sheet Sync Warning',
+          description: data.sheetSync.message,
+          variant: 'warning',
+        });
+      }
       await reloadWorkspace();
       onRefreshParent();
     } catch (err) {
@@ -485,9 +499,16 @@ export function AdminMoneySettlementPanel({
 
       pushToast({
         title: editingPayout ? 'Payout Updated' : 'Payment Recorded & Added to Hishab',
-        description: `${formatBdt(amt)} recorded for ${payoutModalEmployee.employeeName} on ${modalPayoutDate}.`,
+        description: `${formatBdt(amt)} recorded for ${payoutModalEmployee.employeeName} on ${modalPayoutDate}.${data.sheetSync?.synced ? ' Synced to Google Sheet.' : ''}`,
         variant: 'success',
       });
+      if (data.sheetSync?.enabled && !data.sheetSync?.synced && data.sheetSync?.message) {
+        pushToast({
+          title: 'Google Sheet Sync Warning',
+          description: data.sheetSync.message,
+          variant: 'warning',
+        });
+      }
       setPayoutModalEmployee(null);
       setEditingPayout(null);
       await reloadWorkspace();
@@ -561,6 +582,46 @@ export function AdminMoneySettlementPanel({
     });
   };
 
+  const handleSyncMonthToGoogleSheet = async () => {
+    if (!googleSheetsSync?.configured) {
+      setSheetsModalOpen(true);
+      return;
+    }
+    setSyncingSheetNow(true);
+    try {
+      const res = await fetch('/api/settlement', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'sync_google_sheet_month',
+          monthKeys: [workspace.selectedMonthKey],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'Could not sync Google Sheet.');
+      const firstResult = (data.syncResults ?? [])[0] as
+        { synced?: boolean; sheetTitle?: string; message?: string } | undefined;
+      if (!firstResult?.synced) {
+        throw new Error(firstResult?.message ?? 'Unable to sync Google Sheet.');
+      }
+      pushToast({
+        title: 'Google Sheet Synced',
+        description:
+          firstResult.message ?? `Updated tab ${firstResult.sheetTitle ?? monthLedger.monthLabel}.`,
+        variant: 'success',
+      });
+      await reloadWorkspace();
+    } catch (err) {
+      pushToast({
+        title: 'Google Sheet Sync Failed',
+        description: err instanceof Error ? err.message : 'Unable to sync with Google Sheets.',
+        variant: 'error',
+      });
+    } finally {
+      setSyncingSheetNow(false);
+    }
+  };
+
   const { totals } = monthLedger;
 
   return (
@@ -574,6 +635,23 @@ export function AdminMoneySettlementPanel({
                 Money Settlement &amp; Business Audit
               </h2>
               <Badge variant="gold">{monthLedger.monthLabel}</Badge>
+              {googleSheetsSync && (
+                <Badge
+                  variant={
+                    googleSheetsSync.enabled && googleSheetsSync.lastSyncStatus !== 'error'
+                      ? 'approved'
+                      : googleSheetsSync.lastSyncStatus === 'error'
+                        ? 'waiting'
+                        : 'neutral'
+                  }
+                >
+                  {googleSheetsSync.enabled
+                    ? googleSheetsSync.lastSyncStatus === 'error'
+                      ? 'Sheet Sync Error'
+                      : 'Google Sheet Auto-Sync Live'
+                    : 'Google Sheet Ready to Connect'}
+                </Badge>
+              )}
             </div>
             <p className="text-xs text-[#9B8A82]">
               Date-wise Cash In, Auto Sell, Bazar, Utility &amp; Named Bills, Employee Salaries, and
@@ -583,6 +661,25 @@ export function AdminMoneySettlementPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {googleSheetsSync?.configured && (
+            <GlowButton
+              variant="secondary"
+              size="sm"
+              loading={syncingSheetNow}
+              onClick={() => void handleSyncMonthToGoogleSheet()}
+            >
+              Sync {monthLedger.monthLabel.split(' ')[0]} Sheet
+            </GlowButton>
+          )}
+          {googleSheetsSync && (
+            <GlowButton
+              variant={googleSheetsSync.enabled ? 'secondary' : 'primary'}
+              size="sm"
+              onClick={() => setSheetsModalOpen(true)}
+            >
+              {googleSheetsSync.enabled ? 'Google Sheet Settings' : 'Connect Google Sheet'}
+            </GlowButton>
+          )}
           <GlowButton variant="secondary" size="sm" onClick={handleExportCsv}>
             Export CSV
           </GlowButton>
@@ -1348,6 +1445,20 @@ export function AdminMoneySettlementPanel({
           </div>
         </form>
       </Modal>
+
+      {googleSheetsSync && (
+        <GoogleSheetsSyncModal
+          key={`${sheetsModalOpen}-${googleSheetsSync.webhookUrl}-${googleSheetsSync.syncSecret}`}
+          open={sheetsModalOpen}
+          onClose={() => setSheetsModalOpen(false)}
+          syncStatus={googleSheetsSync}
+          selectedMonthKey={workspace.selectedMonthKey}
+          todayMonthKey={todayDhaka.slice(0, 7)}
+          onSaved={async () => {
+            await reloadWorkspace();
+          }}
+        />
+      )}
     </div>
   );
 }

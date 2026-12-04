@@ -230,6 +230,58 @@ export type Database = {
           },
         ];
       };
+      google_sheets_sync_config: {
+        Row: {
+          created_at: string;
+          enabled: boolean;
+          id: number;
+          last_sync_error: string;
+          last_sync_status: string;
+          last_synced_at: string | null;
+          last_synced_month: string;
+          service_account_json: string;
+          spreadsheet_id: string;
+          spreadsheet_url: string;
+          sync_secret: string;
+          updated_at: string;
+          updated_by: string | null;
+          webhook_url: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          enabled?: boolean;
+          id?: number;
+          last_sync_error?: string;
+          last_sync_status?: string;
+          last_synced_at?: string | null;
+          last_synced_month?: string;
+          service_account_json?: string;
+          spreadsheet_id?: string;
+          spreadsheet_url?: string;
+          sync_secret?: string;
+          updated_at?: string;
+          updated_by?: string | null;
+          webhook_url?: string;
+        };
+        Update: {
+          created_at?: string;
+          enabled?: boolean;
+          id?: number;
+          last_sync_error?: string;
+          last_sync_status?: string;
+          last_synced_at?: string | null;
+          last_synced_month?: string;
+          service_account_json?: string;
+          spreadsheet_id?: string;
+          spreadsheet_url?: string;
+          sync_secret?: string;
+          updated_at?: string;
+          updated_by?: string | null;
+          webhook_url?: string;
+        };
+        Relationships: [];
+      };
       ledger_entries: {
         Row: {
           created_at: string;

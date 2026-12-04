@@ -198,11 +198,23 @@ export function DailySettlementFormCard({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'Could not save daily settlement.');
 
+      const sheetSuffix = data.sheetSync?.synced
+        ? ` · Auto-synced to Google Sheet (${data.sheetSync.sheetTitle ?? data.sheetSync.monthKey})`
+        : '';
+
       pushToast({
         title: matchedExisting ? 'Daily Hishab Updated' : 'Daily Hishab Saved',
-        description: `${isStaff ? todayDhaka : settlementDate} · Today Sell auto-calculated as ${formatBdt(liveCalc.todaySellBdt)}`,
+        description: `${isStaff ? todayDhaka : settlementDate} · Today Sell auto-calculated as ${formatBdt(liveCalc.todaySellBdt)}${sheetSuffix}`,
         variant: 'success',
       });
+
+      if (data.sheetSync?.enabled && !data.sheetSync?.synced && data.sheetSync?.message) {
+        pushToast({
+          title: 'Google Sheet Sync Warning',
+          description: data.sheetSync.message,
+          variant: 'warning',
+        });
+      }
 
       setPayoutEmployeeId('');
       setPayoutAmount('');

@@ -7,6 +7,7 @@ import {
   nonNegativeBdt,
   type ComputedSettlementMonth,
   type DailyMoneySettlementLike,
+  type GoogleSheetsSyncClientStatus,
   type MonthlyFolderSummary,
   type PartnerStaffAccessItem,
   type ShopEmployeeAccountMonthlySummary,
@@ -14,6 +15,7 @@ import {
   type StaffAccountMonthlySummary,
   type StaffPayoutLike,
 } from '@/features/settlement';
+import { loadAdminGoogleSheetsSyncStatus } from './google-sheets-sync';
 import type { Database } from '@/types/database';
 
 export interface SettlementAuditItem {
@@ -41,6 +43,7 @@ export interface MoneySettlementWorkspacePayload {
   staffAccounts: StaffAccountMonthlySummary[];
   colleagueOptions: Array<{ id: string; name: string }>;
   recentAuditLogs: SettlementAuditItem[];
+  googleSheetsSync: GoogleSheetsSyncClientStatus | null;
 }
 
 export async function loadMoneySettlementWorkspace(
@@ -86,10 +89,14 @@ export async function loadMoneySettlementWorkspace(
             'money_staff_payouts',
             'settlement_permissions',
             'shop_employees',
+            'google_sheets_sync_config',
           ])
           .order('created_at', { ascending: false })
           .limit(50)
       : Promise.resolve({ data: [] as Database['public']['Tables']['audit_log']['Row'][] });
+
+  const sheetSyncPromise =
+    viewerRole === 'admin' ? loadAdminGoogleSheetsSyncStatus(db) : Promise.resolve(null);
 
   const [
     yearRowsRes,
@@ -101,6 +108,7 @@ export async function loadMoneySettlementWorkspace(
     usersRes,
     profilesRes,
     auditRes,
+    googleSheetsSync,
   ] = await Promise.all([
     db
       .from('daily_money_settlements')
@@ -143,6 +151,7 @@ export async function loadMoneySettlementWorkspace(
     usersPromise,
     profilesPromise,
     auditPromise,
+    sheetSyncPromise,
   ]);
 
   const yearRows = (yearRowsRes.data ?? []) as DailyMoneySettlementLike[];
@@ -255,5 +264,6 @@ export async function loadMoneySettlementWorkspace(
     staffAccounts,
     colleagueOptions,
     recentAuditLogs,
+    googleSheetsSync,
   };
 }

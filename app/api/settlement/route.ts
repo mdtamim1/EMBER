@@ -1,9 +1,19 @@
+import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { nonNegativeBdt, roundBdt } from '@/features/settlement';
+import {
+  buildSpreadsheetUrl,
+  nonNegativeBdt,
+  parseSpreadsheetId,
+  roundBdt,
+} from '@/features/settlement';
 import { getAdminOrSessionClient } from '@/server/attendance-service';
 import { requireApiAuth } from '@/server/auth';
+import {
+  loadAdminGoogleSheetsSyncStatus,
+  syncSettlementMonthToGoogleSheet,
+} from '@/server/google-sheets-sync';
 import { loadMoneySettlementWorkspace } from '@/server/settlement';
 import { toDhakaDateKey } from '@/server/time';
 import type { Database, UserRole } from '@/types';
@@ -13,6 +23,7 @@ export const dynamic = 'force-dynamic';
 const dateKeySchema = z
   .string()
   .regex(/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/, 'Use YYYY-MM-DD date format.');
+const monthKeySchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM format.');
 const nonNegMoney = z.number().finite().min(0).max(100_000_000);
 const posMoney = z.number().finite().positive().max(100_000_000);
 const payoutTypeSchema = z.enum(['advance', 'salary', 'daily_allowance', 'bonus', 'other']);
@@ -114,6 +125,20 @@ const settlementActionSchema = z.discriminatedUnion('action', [
     staffId: z.string().uuid(),
     monthlyBaseSalaryBdt: nonNegMoney.optional(),
     canEnterDailySettlement: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal('configure_google_sheets'),
+    spreadsheetInput: z.string().trim().min(5, 'Paste Google Spreadsheet link or ID.').max(500),
+    webhookUrl: z.string().trim().max(500).default(''),
+    serviceAccountJson: z.string().trim().max(25_000).optional(),
+    clearServiceAccount: z.boolean().optional(),
+    enabled: z.boolean(),
+    regenerateSecret: z.boolean().optional(),
+    syncMonths: z.array(monthKeySchema).max(12).optional(),
+  }),
+  z.object({
+    action: z.literal('sync_google_sheet_month'),
+    monthKeys: z.array(monthKeySchema).min(1).max(12),
   }),
 ]);
 
@@ -462,7 +487,8 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true, settlementId: savedRow.id });
+    const sheetSync = await syncSettlementMonthToGoogleSheet(db, savedRow.month_key);
+    return NextResponse.json({ ok: true, settlementId: savedRow.id, sheetSync });
   }
 
   if (payload.action === 'update_utility_bill') {
@@ -533,7 +559,8 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true, settlementId: savedRow.id });
+    const sheetSync = await syncSettlementMonthToGoogleSheet(db, savedRow.month_key);
+    return NextResponse.json({ ok: true, settlementId: savedRow.id, sheetSync });
   }
 
   if (payload.action === 'record_staff_payout') {
@@ -562,7 +589,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: payoutRes.error }, { status: payoutRes.status });
     }
 
-    return NextResponse.json({ ok: true, payoutId: payoutRes.payoutId });
+    const sheetSync = await syncSettlementMonthToGoogleSheet(db, payload.payoutDate.slice(0, 7));
+    return NextResponse.json({ ok: true, payoutId: payoutRes.payoutId, sheetSync });
   }
 
   // Remaining management actions are strictly Admin-only
@@ -603,7 +631,8 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true, employee: created });
+    const sheetSync = await syncSettlementMonthToGoogleSheet(db, todayDhaka.slice(0, 7));
+    return NextResponse.json({ ok: true, employee: created, sheetSync });
   }
 
   if (payload.action === 'update_shop_employee') {
@@ -655,7 +684,8 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true, employee: updated });
+    const sheetSync = await syncSettlementMonthToGoogleSheet(db, todayDhaka.slice(0, 7));
+    return NextResponse.json({ ok: true, employee: updated, sheetSync });
   }
 
   if (payload.action === 'update_staff_payout') {
@@ -709,7 +739,11 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true });
+    const affectedMonths = Array.from(new Set([before.month_key, updated.month_key]));
+    const syncResults = await Promise.all(
+      affectedMonths.map((mk) => syncSettlementMonthToGoogleSheet(db, mk)),
+    );
+    return NextResponse.json({ ok: true, sheetSync: syncResults[0] });
   }
 
   if (payload.action === 'delete_staff_payout') {
@@ -746,7 +780,8 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true });
+    const sheetSync = await syncSettlementMonthToGoogleSheet(db, before.month_key);
+    return NextResponse.json({ ok: true, sheetSync });
   }
 
   if (payload.action === 'verify_settlement_day') {
@@ -780,7 +815,11 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true });
+    const sheetSync = await syncSettlementMonthToGoogleSheet(
+      db,
+      payload.settlementDate.slice(0, 7),
+    );
+    return NextResponse.json({ ok: true, sheetSync });
   }
 
   if (payload.action === 'delete_settlement_day') {
@@ -821,7 +860,135 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true });
+    const sheetSync = await syncSettlementMonthToGoogleSheet(db, before.month_key);
+    return NextResponse.json({ ok: true, sheetSync });
+  }
+
+  if (payload.action === 'configure_google_sheets') {
+    const spreadsheetId = parseSpreadsheetId(payload.spreadsheetInput);
+    if (!spreadsheetId) {
+      return NextResponse.json(
+        { error: 'Enter a valid Google Sheets URL or Spreadsheet ID.' },
+        { status: 400 },
+      );
+    }
+
+    if (payload.webhookUrl) {
+      try {
+        const parsedUrl = new URL(payload.webhookUrl);
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+          return NextResponse.json(
+            { error: 'Apps Script Web App URL must start with https://.' },
+            { status: 400 },
+          );
+        }
+      } catch {
+        return NextResponse.json(
+          { error: 'Apps Script Web App URL is not a valid URL.' },
+          { status: 400 },
+        );
+      }
+    }
+
+    const { data: existingCfg } = await db
+      .from('google_sheets_sync_config')
+      .select('*')
+      .eq('id', 1)
+      .maybeSingle();
+
+    let nextServiceAccount = existingCfg?.service_account_json ?? '';
+    if (payload.clearServiceAccount) {
+      nextServiceAccount = '';
+    } else if (payload.serviceAccountJson && payload.serviceAccountJson.length > 0) {
+      try {
+        const saParsed = JSON.parse(payload.serviceAccountJson) as {
+          client_email?: unknown;
+          private_key?: unknown;
+        };
+        if (typeof saParsed.client_email !== 'string' || typeof saParsed.private_key !== 'string') {
+          return NextResponse.json(
+            { error: 'Service Account JSON must contain client_email and private_key.' },
+            { status: 400 },
+          );
+        }
+        nextServiceAccount = payload.serviceAccountJson;
+      } catch {
+        return NextResponse.json(
+          { error: 'Invalid Google Service Account JSON.' },
+          { status: 400 },
+        );
+      }
+    }
+
+    const nextWebhook = payload.webhookUrl.trim();
+    const hasConnector = Boolean(nextWebhook || nextServiceAccount.trim());
+    if (payload.enabled && !hasConnector) {
+      return NextResponse.json(
+        {
+          error:
+            'Paste your Apps Script Web App URL (or Service Account JSON) before turning auto-sync on.',
+        },
+        { status: 400 },
+      );
+    }
+
+    const nextSecret =
+      payload.regenerateSecret || !existingCfg?.sync_secret
+        ? crypto.randomBytes(24).toString('hex')
+        : existingCfg.sync_secret;
+
+    const { error: cfgErr } = await db.from('google_sheets_sync_config').upsert(
+      {
+        id: 1,
+        enabled: payload.enabled,
+        spreadsheet_id: spreadsheetId,
+        spreadsheet_url: buildSpreadsheetUrl(spreadsheetId),
+        webhook_url: nextWebhook,
+        sync_secret: nextSecret,
+        service_account_json: nextServiceAccount,
+        last_sync_status: hasConnector ? 'ready' : 'not_configured',
+        last_sync_error: '',
+        updated_by: auth.session.userId,
+      },
+      { onConflict: 'id' },
+    );
+
+    if (cfgErr) {
+      return NextResponse.json({ error: cfgErr.message }, { status: 500 });
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: 'google_sheets_sync_configured',
+      entity_type: 'google_sheets_sync_config',
+      entity_id: null,
+      details: {
+        spreadsheetId,
+        enabled: payload.enabled,
+        hasWebhook: Boolean(nextWebhook),
+        hasServiceAccount: Boolean(nextServiceAccount.trim()),
+      },
+    });
+
+    const syncResults =
+      payload.enabled && payload.syncMonths && payload.syncMonths.length > 0
+        ? await Promise.all(
+            payload.syncMonths.map((mk) => syncSettlementMonthToGoogleSheet(db, mk)),
+          )
+        : [];
+
+    const googleSheetsSync = await loadAdminGoogleSheetsSyncStatus(db);
+    return NextResponse.json({ ok: true, googleSheetsSync, syncResults });
+  }
+
+  if (payload.action === 'sync_google_sheet_month') {
+    const syncResults = await Promise.all(
+      payload.monthKeys.map((mk) =>
+        syncSettlementMonthToGoogleSheet(db, mk, { forceEvenIfDisabled: true }),
+      ),
+    );
+    const googleSheetsSync = await loadAdminGoogleSheetsSyncStatus(db);
+    return NextResponse.json({ ok: true, googleSheetsSync, syncResults });
   }
 
   // set_staff_salary_and_access
