@@ -5,6 +5,7 @@ import {
   computeEmployeeAccountsForMonth,
   computeStaffAccountsForMonth,
   nonNegativeBdt,
+  roundBdt,
   type ComputedSettlementMonth,
   type DailyMoneySettlementLike,
   type GoogleSheetsSyncClientStatus,
@@ -44,6 +45,30 @@ export interface MoneySettlementWorkspacePayload {
   colleagueOptions: Array<{ id: string; name: string }>;
   recentAuditLogs: SettlementAuditItem[];
   googleSheetsSync: GoogleSheetsSyncClientStatus | null;
+}
+
+/**
+ * Sums remaining accumulated shop savings (`today_savings - water - electricity - rent`)
+ * across all settlement dates strictly prior to `beforeDateKey`.
+ */
+export async function loadPriorSavingsBalanceBeforeDate(
+  db: SupabaseClient<Database>,
+  beforeDateKey: string,
+): Promise<number> {
+  const { data } = await db
+    .from('daily_money_settlements')
+    .select('today_savings_bdt, water_bill_bdt, electricity_bill_bdt, shop_rent_bdt')
+    .lt('settlement_date', beforeDateKey);
+
+  let balance = 0;
+  for (const row of data ?? []) {
+    balance +=
+      nonNegativeBdt(row.today_savings_bdt) -
+      (nonNegativeBdt(row.water_bill_bdt) +
+        nonNegativeBdt(row.electricity_bill_bdt) +
+        nonNegativeBdt(row.shop_rent_bdt));
+  }
+  return roundBdt(balance);
 }
 
 export async function loadMoneySettlementWorkspace(
@@ -103,6 +128,8 @@ export async function loadMoneySettlementWorkspace(
     selectedMonthExtraRes,
     priorYearLastRes,
     priorMonthLastRes,
+    priorYearCarryInSavingsBdt,
+    carryInSavingsBdt,
     payoutsRes,
     employeesRes,
     usersRes,
@@ -137,6 +164,8 @@ export async function loadMoneySettlementWorkspace(
       .order('settlement_date', { ascending: false })
       .limit(1)
       .maybeSingle(),
+    loadPriorSavingsBalanceBeforeDate(db, yearStart),
+    loadPriorSavingsBalanceBeforeDate(db, monthStart),
     db
       .from('money_staff_payouts')
       .select('*')
@@ -192,6 +221,7 @@ export async function loadMoneySettlementWorkspace(
     year,
     rows: yearRows,
     priorYearCarryInBdt,
+    priorYearCarryInSavingsBdt,
   });
 
   const monthLedger = buildSettlementMonthLedger({
@@ -199,6 +229,7 @@ export async function loadMoneySettlementWorkspace(
     rows: selectedMonthRows,
     payouts: enrichedPayouts,
     carryInFromPriorMonthBdt,
+    carryInSavingsBdt,
   });
 
   const employeeAccounts = computeEmployeeAccountsForMonth({

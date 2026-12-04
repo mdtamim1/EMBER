@@ -1,10 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  Crown,
   Eye,
   EyeOff,
   Lock,
@@ -35,9 +34,6 @@ export default function LoginPage() {
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [signupStep, setSignupStep] = useState<SignUpStep>('details');
-  const [isStaffOnlyApp, setIsStaffOnlyApp] = useState(false);
-  const [adminExists, setAdminExists] = useState(true);
-  const [accountType, setAccountType] = useState<'staff' | 'admin'>('staff');
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -48,38 +44,6 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    const staffApp = isNativeApp() || isAndroidAppUserAgent(navigator.userAgent);
-
-    const checkBootstrapState = async () => {
-      if (active) {
-        setIsStaffOnlyApp(staffApp);
-      }
-      if (staffApp) return;
-      try {
-        const res = await fetch('/api/auth/signup', { cache: 'no-store' });
-        if (!res.ok || !active) return;
-        const json = (await res.json()) as { adminExists?: boolean };
-        if (json.adminExists === false) {
-          setAdminExists(false);
-          setAccountType('admin');
-        }
-      } catch {
-        // Default safely to existing-admin behavior
-      }
-    };
-
-    const timer = window.setTimeout(() => {
-      void checkBootstrapState();
-    }, 0);
-
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, []);
 
   const navigateAfterAuth = useCallback(
     async (userId: string, appMetadataRole?: string) => {
@@ -103,7 +67,7 @@ export default function LoginPage() {
         title: 'Signed In · Welcome to Oida Oiday',
         description:
           destRole === 'admin'
-            ? 'Opening Admin Command Center.'
+            ? 'Signed in to Oida Oiday workspace.'
             : 'Ready for shop attendance (stays logged in until Log Out).',
         variant: 'success',
       });
@@ -169,7 +133,6 @@ export default function LoginPage() {
       const cleanName = name.trim();
       const cleanEmail = email.trim().toLowerCase();
       const e164Phone = normalizePhoneE164(phone);
-      const chosenType = !isStaffOnlyApp && !adminExists ? accountType : 'staff';
 
       setErrorMsg('');
       setLoading(true);
@@ -182,7 +145,6 @@ export default function LoginPage() {
             email: cleanEmail,
             phone: e164Phone,
             password,
-            accountType: chosenType,
             ...(faceSamples ? { faceSamples } : {}),
             ...(photoDataUrl ? { photoDataUrl } : {}),
           }),
@@ -244,17 +206,7 @@ export default function LoginPage() {
         setLoading(false);
       }
     },
-    [
-      accountType,
-      adminExists,
-      email,
-      isStaffOnlyApp,
-      name,
-      navigateAfterAuth,
-      password,
-      phone,
-      pushToast,
-    ],
+    [email, name, navigateAfterAuth, password, phone, pushToast],
   );
 
   const handleSignUpDetailsSubmit = async (event: FormEvent) => {
@@ -287,16 +239,8 @@ export default function LoginPage() {
       return;
     }
 
-    const chosenType = !isStaffOnlyApp && !adminExists ? accountType : 'staff';
-    if (chosenType === 'admin') {
-      await executeSignUp();
-      return;
-    }
-
     setSignupStep('face');
   };
-
-  const canChooseOwnerBootstrap = !isStaffOnlyApp && !adminExists;
 
   return (
     <div className="min-h-dvh text-[#FFF7F2]">
@@ -451,42 +395,6 @@ export default function LoginPage() {
                 </form>
               ) : signupStep === 'details' ? (
                 <form onSubmit={handleSignUpDetailsSubmit} className="space-y-3.5">
-                  {canChooseOwnerBootstrap && (
-                    <div className="space-y-1.5 rounded-2xl border border-[#FFB347]/35 bg-[#FF6A1A]/10 p-3">
-                      <p className="text-xs font-semibold text-[#FFB347]">
-                        Fresh Shop Setup · Select First Account Role
-                      </p>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setAccountType('admin')}
-                          className={cn(
-                            'flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition',
-                            accountType === 'admin'
-                              ? 'border-[#FFB347] bg-[#FF6A1A]/25 text-[#FFF7F2]'
-                              : 'border-white/10 bg-[#0A0706]/50 text-[#AD9B92]',
-                          )}
-                        >
-                          <Crown className="h-3.5 w-3.5 text-[#FFB347]" />
-                          Shop Owner (Admin)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAccountType('staff')}
-                          className={cn(
-                            'flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition',
-                            accountType === 'staff'
-                              ? 'border-[#FFB347] bg-[#FF6A1A]/25 text-[#FFF7F2]'
-                              : 'border-white/10 bg-[#0A0706]/50 text-[#AD9B92]',
-                          )}
-                        >
-                          <ScanFace className="h-3.5 w-3.5 text-[#FF6A1A]" />
-                          Staff Member
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
                   <Input
                     label="Full Name"
                     type="text"
@@ -553,17 +461,9 @@ export default function LoginPage() {
                     size="lg"
                     fullWidth
                     loading={loading}
-                    leftIcon={
-                      canChooseOwnerBootstrap && accountType === 'admin' ? (
-                        <Crown className="h-4 w-4" />
-                      ) : (
-                        <ScanFace className="h-4 w-4" />
-                      )
-                    }
+                    leftIcon={<ScanFace className="h-4 w-4" />}
                   >
-                    {canChooseOwnerBootstrap && accountType === 'admin'
-                      ? 'Create Shop Owner Account'
-                      : 'Next: Setup Face Verification →'}
+                    Next: Setup Face Verification →
                   </GlowButton>
                 </form>
               ) : (

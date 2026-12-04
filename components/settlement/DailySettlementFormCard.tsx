@@ -332,16 +332,25 @@ export function DailySettlementFormCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold text-[#FFF7F2]">
               Utility &amp; Specific Bills{' '}
-              <span className="text-[#9B8A82]">(All combine into Utility column)</span>
+              <span className="text-[#9B8A82]">
+                (Daily Misc goes in Today Sell · Pani/Current/Vara deduct from Total Savings)
+              </span>
             </p>
-            <span className="font-mono text-xs font-bold text-[#FFB347]">
-              Total Utility: {formatBdt(liveCalc.utilityTotalBdt)}
-            </span>
+            <div className="font-mono text-xs">
+              <span className="text-[#D7C7BF]">
+                Daily Utility: {formatBdt(numVal(dailyUtility))}
+              </span>
+              {liveCalc.specificBillsTotalBdt > 0 && (
+                <span className="ml-2 font-bold text-rose-300">
+                  −Bills from Savings: {formatBdt(liveCalc.specificBillsTotalBdt)}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Input
-              label="Daily Misc Utility (৳)"
+              label="Daily Misc Utility (৳ · In Today Sell)"
               type="number"
               min="0"
               step="0.01"
@@ -351,7 +360,7 @@ export function DailySettlementFormCard({
               onChange={(e) => setDailyUtility(e.target.value)}
             />
             <Input
-              label="Pani Bill (Water ৳)"
+              label="Pani Bill (৳ · From Savings)"
               type="number"
               min="0"
               step="0.01"
@@ -361,7 +370,7 @@ export function DailySettlementFormCard({
               onChange={(e) => setWaterBill(e.target.value)}
             />
             <Input
-              label="Current Bill (Electricity ৳)"
+              label="Current Bill (৳ · From Savings)"
               type="number"
               min="0"
               step="0.01"
@@ -371,7 +380,7 @@ export function DailySettlementFormCard({
               onChange={(e) => setElectricityBill(e.target.value)}
             />
             <Input
-              label="Dokan Vara (Shop Rent ৳)"
+              label="Dokan Vara (৳ · From Savings)"
               type="number"
               min="0"
               step="0.01"

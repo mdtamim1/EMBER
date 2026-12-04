@@ -41,9 +41,10 @@ function makeSettlement(
 }
 
 describe('Money Settlement Calculation Engine', () => {
-  it('auto-calculates today sell by adding cash in, expenses (including bills), savings, minus previous cash', () => {
-    // Prev cash: 2000; End Cash In: 7000; Bazar: 5000; Utility: 500 + 200 water + 300 electricity; Employ: 1000; Savings: 3000
-    // => (7000 + 5000 + 1000 + 1000 + 3000) - 2000 = 15000
+  it('auto-calculates today sell from daily drawer expenses + savings, and deducts Pani/Current/Dokan Vara from Total Savings instead of Today Sell', () => {
+    // Prev cash: 2000; End Cash In: 7000; Bazar: 5000; Daily Misc Utility: 500; Employ: 1000; Savings: 3000
+    // Specific Bills paid from savings: 200 water + 300 electricity + 0 rent = 500
+    // => Today Sell = (7000 + 5000 + 500 + 1000 + 3000) - 2000 = 14500 (bills do NOT inflate Today Sell)
     const res = calculateTodaySell({
       prevCashBdt: 2000,
       cashInBdt: 7000,
@@ -57,8 +58,9 @@ describe('Money Settlement Calculation Engine', () => {
     });
 
     expect(res.utilityTotalBdt).toBe(1000);
+    expect(res.specificBillsTotalBdt).toBe(500);
     expect(res.totalExpensesBdt).toBe(7000);
-    expect(res.todaySellBdt).toBe(15000);
+    expect(res.todaySellBdt).toBe(14500);
     expect(res.hasNegativeSellWarning).toBe(false);
   });
 
@@ -82,6 +84,7 @@ describe('Money Settlement Calculation Engine', () => {
     const ledger = buildSettlementMonthLedger({
       monthKey: '2026-12',
       carryInFromPriorMonthBdt: 1500,
+      carryInSavingsBdt: 10000,
       payouts,
       rows: [
         makeSettlement('2026-12-01', {
@@ -108,23 +111,28 @@ describe('Money Settlement Calculation Engine', () => {
     expect(ledger.days[0]?.prevCashBdt).toBe(1500);
     expect(ledger.days[0]?.todaySellBdt).toBe(6900);
 
-    // Day 2: Prev Cash carries forward = 2000; Utility = 500+800+1200+10000 = 12500; Employ = 1000
-    // Today Sell = 5000 + (3000 + 12500 + 1000) + 1500 - 2000 = 21000
+    // Day 2: Prev Cash carries forward = 2000; Daily Misc Utility = 500 (800+1200+10000 bills come from Total Savings); Employ = 1000
+    // Today Sell = 5000 + (3000 + 500 + 1000) + 1500 - 2000 = 9000
+    // Savings check: Prior 10000 + Saved (2000 + 1500 = 3500) - Bills (800 + 1200 + 10000 = 12000) = 1500 remaining
     expect(ledger.days[1]?.prevCashBdt).toBe(2000);
     expect(ledger.days[1]?.utilityTotalBdt).toBe(12500);
+    expect(ledger.days[1]?.specificBillsTotalBdt).toBe(12000);
     expect(ledger.days[1]?.employTotalBdt).toBe(1000);
-    expect(ledger.days[1]?.todaySellBdt).toBe(21000);
+    expect(ledger.days[1]?.todaySellBdt).toBe(9000);
 
-    expect(ledger.totals.totalSellBdt).toBe(27900);
+    expect(ledger.totals.totalSellBdt).toBe(15900);
     expect(ledger.totals.totalWaterBillBdt).toBe(800);
     expect(ledger.totals.totalElectricityBillBdt).toBe(1200);
     expect(ledger.totals.totalShopRentBdt).toBe(10000);
+    expect(ledger.totals.totalSpecificBillsBdt).toBe(12000);
+    expect(ledger.totals.grossTodaySavingsBdt).toBe(3500);
+    expect(ledger.totals.totalSavingsBdt).toBe(1500);
     expect(ledger.totals.totalUtilityBdt).toBe(12900);
     expect(ledger.totals.closingCashInBdt).toBe(5000);
 
     const csv = buildSettlementMonthCsv(ledger);
     expect(csv).toContain('Pani Bill (BDT)');
-    expect(csv).toContain('2026-12-02,2000,5000,21000,3000,500,800,1200,10000,12500,1000,1500');
+    expect(csv).toContain('2026-12-02,2000,5000,9000,3000,500,800,1200,10000,12500,1000,1500');
   });
 
   it('tracks individual staff mid-month advances + month-end salaries accurately', () => {

@@ -48,9 +48,14 @@ export function downloadSettlementMonthPdf(params: {
     ['Pani Bill (Water)', pdfMoney(ledger.totals.totalWaterBillBdt)],
     ['Current Bill (Electricity)', pdfMoney(ledger.totals.totalElectricityBillBdt)],
     ['Dokan Vara (Shop Rent)', pdfMoney(ledger.totals.totalShopRentBdt)],
-    ['Total Utility (All Included)', pdfMoney(ledger.totals.totalUtilityBdt)],
+    ['Total Utility (All Combined)', pdfMoney(ledger.totals.totalUtilityBdt)],
     ['Total Employ Payouts & Salaries', pdfMoney(ledger.totals.totalEmployBdt)],
-    ['Total Today Savings', pdfMoney(ledger.totals.totalSavingsBdt)],
+    ['Today Savings Added (Gross)', pdfMoney(ledger.totals.grossTodaySavingsBdt)],
+    [
+      'Bills Deducted from Savings (Pani+Current+Vara)',
+      pdfMoney(ledger.totals.totalSpecificBillsBdt),
+    ],
+    ['Total Savings Remaining', pdfMoney(ledger.totals.totalSavingsBdt)],
     [
       'Opening Cash / Closing Cash In',
       `${pdfMoney(ledger.totals.openingCashBdt)} / ${pdfMoney(ledger.totals.closingCashInBdt)}`,

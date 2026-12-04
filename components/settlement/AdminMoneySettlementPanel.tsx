@@ -745,11 +745,20 @@ export function AdminMoneySettlementPanel({
           <span className="text-[10px] text-[#9B8A82]">Kormocari payouts</span>
         </GlassCard>
         <GlassCard variant="default" className="space-y-1">
-          <span className="text-[10px] font-semibold text-[#9B8A82] uppercase">Today Savings</span>
-          <p className="font-mono text-lg font-bold text-[#FFB347]">
+          <span className="text-[10px] font-semibold text-[#9B8A82] uppercase">Total Savings</span>
+          <p
+            className={cn(
+              'font-mono text-lg font-bold',
+              totals.totalSavingsBdt < 0 ? 'text-rose-300' : 'text-[#FFB347]',
+            )}
+          >
             {formatBdt(totals.totalSavingsBdt)}
           </p>
-          <span className="text-[10px] text-[#9B8A82]">Margin {totals.operatingMarginPct}%</span>
+          <span className="text-[10px] text-[#9B8A82]">
+            {totals.carryInSavingsBdt !== 0 ? `Prev ${formatBdt(totals.carryInSavingsBdt)} + ` : ''}
+            Saved {formatBdt(totals.grossTodaySavingsBdt)} − Bills{' '}
+            {formatBdt(totals.totalSpecificBillsBdt)}
+          </span>
         </GlassCard>
       </div>
 
@@ -874,8 +883,8 @@ export function AdminMoneySettlementPanel({
                 Record or Edit Specific-Date Utility Bill (Pani / Current / Dokan Vara)
               </h3>
               <p className="text-xs text-[#B8A59D]">
-                Saving a bill on any date keeps Cash In / Bazar unchanged and automatically updates
-                that date&apos;s Utility Total &amp; Today Sell.
+                Pani Bill, Current Bill &amp; Dokan Vara deduct directly from Total Savings (they do
+                not change Today Sell). Daily Misc Utility updates Today Sell.
               </p>
             </div>
 

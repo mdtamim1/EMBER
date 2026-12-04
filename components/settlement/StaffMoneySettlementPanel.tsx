@@ -155,10 +155,19 @@ export function StaffMoneySettlementPanel({
           </p>
         </GlassCard>
         <GlassCard variant="default" className="space-y-0.5 p-3">
-          <span className="text-[10px] text-[#9B8A82] uppercase">Savings</span>
-          <p className="font-mono text-base font-bold text-[#FFB347]">
+          <span className="text-[10px] text-[#9B8A82] uppercase">Total Savings</span>
+          <p
+            className={cn(
+              'font-mono text-base font-bold',
+              monthLedger.totals.totalSavingsBdt < 0 ? 'text-rose-300' : 'text-[#FFB347]',
+            )}
+          >
             {formatBdt(monthLedger.totals.totalSavingsBdt)}
           </p>
+          <span className="text-[10px] text-[#9B8A82]">
+            Saved {formatBdt(monthLedger.totals.grossTodaySavingsBdt)} − Bills{' '}
+            {formatBdt(monthLedger.totals.totalSpecificBillsBdt)}
+          </span>
         </GlassCard>
       </div>
 

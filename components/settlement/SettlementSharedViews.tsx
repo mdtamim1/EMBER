@@ -33,7 +33,7 @@ export function DailyFormulaCalculatorBar({
   todaySavingsBdt: number;
   todaySellBdt: number;
 }) {
-  const utilityTotal = dailyUtilityBdt + waterBillBdt + electricityBillBdt + shopRentBdt;
+  const specificBills = waterBillBdt + electricityBillBdt + shopRentBdt;
   const isNegative = todaySellBdt < 0;
 
   return (
@@ -51,7 +51,7 @@ export function DailyFormulaCalculatorBar({
             Live Auto-Calculated Today Sell
           </p>
           <p className="mt-0.5 text-[11px] text-[#B8A59D]">
-            (Cash In + Bazar + Utility &amp; Bills + Employ + Savings) − Previous Day Cash In
+            (Cash In + Bazar + Daily Utility + Employ + Today Savings) − Previous Day Cash In
           </p>
         </div>
         <div className="text-right">
@@ -81,8 +81,10 @@ export function DailyFormulaCalculatorBar({
           <span className="font-mono font-semibold text-[#FFF7F2]">{formatBdt(bazarBdt)}</span>
         </div>
         <div className="rounded-lg border border-white/[0.06] bg-[#0A0706]/55 px-2.5 py-1.5">
-          <span className="block text-[9px] text-[#9B8A82] uppercase">+ Utility All</span>
-          <span className="font-mono font-semibold text-[#FFF7F2]">{formatBdt(utilityTotal)}</span>
+          <span className="block text-[9px] text-[#9B8A82] uppercase">+ Daily Utility</span>
+          <span className="font-mono font-semibold text-[#FFF7F2]">
+            {formatBdt(dailyUtilityBdt)}
+          </span>
         </div>
         <div className="rounded-lg border border-white/[0.06] bg-[#0A0706]/55 px-2.5 py-1.5">
           <span className="block text-[9px] text-[#9B8A82] uppercase">+ Employ</span>
@@ -101,6 +103,14 @@ export function DailyFormulaCalculatorBar({
           <span className="font-mono font-semibold text-amber-300">{formatBdt(prevCashBdt)}</span>
         </div>
       </div>
+
+      {specificBills > 0 && (
+        <p className="mt-2.5 rounded-lg border border-sky-400/25 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-200">
+          Pani + Current + Dokan Vara Bills (
+          <span className="font-mono font-semibold text-rose-300">−{formatBdt(specificBills)}</span>
+          ) deduct automatically from Total Savings (excluded from Today Sell).
+        </p>
+      )}
     </div>
   );
 }
@@ -197,8 +207,13 @@ export function MonthlyCalendarFoldersGrid({
                 </div>
                 <div className="flex items-center justify-between text-[#9B8A82]">
                   <span>Sav</span>
-                  <span className="font-mono font-semibold text-emerald-300">
-                    {folder.totalSavingsBdt > 0 ? formatBdt(folder.totalSavingsBdt) : '—'}
+                  <span
+                    className={cn(
+                      'font-mono font-semibold',
+                      folder.totalSavingsBdt < 0 ? 'text-rose-300' : 'text-emerald-300',
+                    )}
+                  >
+                    {folder.totalSavingsBdt !== 0 ? formatBdt(folder.totalSavingsBdt) : '—'}
                   </span>
                 </div>
               </div>
@@ -259,7 +274,7 @@ export function SettlementDateWiseTable({
             <th className="px-3 py-3 text-right">Bazar</th>
             <th className="px-3 py-3 text-right">Utility &amp; Bills</th>
             <th className="px-3 py-3 text-right">Employ</th>
-            <th className="px-3 py-3 text-right text-[#FFB347]">Today Savings</th>
+            <th className="px-3 py-3 text-right text-[#FFB347]">Savings (−Bills)</th>
             <th className="px-3 py-3">Status &amp; Notes</th>
             {(viewerRole === 'admin' || canEnterToday) && (
               <th className="px-3 py-3 text-right">Action</th>
@@ -372,8 +387,13 @@ export function SettlementDateWiseTable({
                   )}
                 </td>
 
-                <td className="px-3 py-3 text-right align-top font-mono font-semibold text-[#FFB347]">
-                  {formatBdt(day.todaySavingsBdt)}
+                <td className="px-3 py-3 text-right align-top font-mono font-semibold">
+                  <span className="text-[#FFB347]">{formatBdt(day.todaySavingsBdt)}</span>
+                  {day.specificBillsTotalBdt > 0 && (
+                    <span className="mt-0.5 block text-[9px] text-rose-300">
+                      −{formatBdt(day.specificBillsTotalBdt)} bills
+                    </span>
+                  )}
                 </td>
 
                 <td className="max-w-[200px] px-3 py-3 align-top text-[11px] text-[#B8A59D]">
@@ -453,7 +473,12 @@ export function SettlementDateWiseTable({
             <td className="px-3 py-3 text-right">{formatBdt(ledger.totals.totalBazarBdt)}</td>
             <td className="px-3 py-3 text-right">{formatBdt(ledger.totals.totalUtilityBdt)}</td>
             <td className="px-3 py-3 text-right">{formatBdt(ledger.totals.totalEmployBdt)}</td>
-            <td className="px-3 py-3 text-right text-[#FFB347]">
+            <td
+              className={cn(
+                'px-3 py-3 text-right',
+                ledger.totals.totalSavingsBdt < 0 ? 'text-rose-300' : 'text-[#FFB347]',
+              )}
+            >
               {formatBdt(ledger.totals.totalSavingsBdt)}
             </td>
             <td
@@ -479,9 +504,13 @@ export function SettlementAuditChartsPanel({ ledger }: { ledger: ComputedSettlem
     ...days.map((d) => Math.max(d.todaySellBdt, d.totalExpensesBdt + d.todaySavingsBdt)),
   );
 
+  const positiveNetSavingsForBar = Math.max(0, totals.totalSavingsBdt);
   const totalOutflowAndSavings = Math.max(
     1,
-    totals.totalBazarBdt + totals.totalUtilityBdt + totals.totalEmployBdt + totals.totalSavingsBdt,
+    totals.totalBazarBdt +
+      totals.totalUtilityBdt +
+      totals.totalEmployBdt +
+      positiveNetSavingsForBar,
   );
 
   const allocationBars = [
@@ -504,10 +533,10 @@ export function SettlementAuditChartsPanel({ ledger }: { ledger: ComputedSettlem
       pct: Math.round((totals.totalEmployBdt / totalOutflowAndSavings) * 100),
     },
     {
-      label: 'Today Savings',
+      label: 'Total Savings (After Bills)',
       amount: totals.totalSavingsBdt,
-      color: 'bg-emerald-400',
-      pct: Math.round((totals.totalSavingsBdt / totalOutflowAndSavings) * 100),
+      color: totals.totalSavingsBdt < 0 ? 'bg-rose-400' : 'bg-emerald-400',
+      pct: Math.round((positiveNetSavingsForBar / totalOutflowAndSavings) * 100),
     },
   ];
 

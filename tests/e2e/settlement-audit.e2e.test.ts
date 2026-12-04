@@ -514,8 +514,11 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
     expect(blockedAfterVerify.status).toBe(403);
 
     // 8. Verify GET /api/settlement from Staff A perspective:
-    // Cash In (6000) + Bazar (4000) + Utility (500+1200+10000=11700) + Employ (1000+11000=12000) + Savings (2500) - Prev Cash (2000) = 34200 Today Sell
+    // Cash In (6000) + Bazar (4000) + Daily Misc Utility (500) + Employ (1000+11000=12000) + Savings (2500) - Prev Cash (2000) = 23000 Today Sell
+    // Specific Bills across yesterday (500 water) + today (1200 electric + 10000 rent = 11200) deduct directly from Total Savings:
+    // Net Total Savings = (1000 + 2500 saved) - (500 + 1200 + 10000 bills) = -8200 (independent of month boundary)
     const monthKey = todayDhaka.slice(0, 7);
+    const sameMonth = yesterdayDate.slice(0, 7) === monthKey;
     const staffGet = await getSettlement(
       new Request(`http://localhost:3000/api/settlement?month=${monthKey}`),
     );
@@ -526,8 +529,12 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
     );
     expect(todayComputed.prevCashBdt).toBe(2000);
     expect(todayComputed.utilityTotalBdt).toBe(11700);
+    expect(todayComputed.specificBillsTotalBdt).toBe(11200);
     expect(todayComputed.employTotalBdt).toBe(12000);
-    expect(todayComputed.todaySellBdt).toBe(34200);
+    expect(todayComputed.todaySellBdt).toBe(23000);
+    expect(workspace.monthLedger.totals.grossTodaySavingsBdt).toBe(sameMonth ? 3500 : 2500);
+    expect(workspace.monthLedger.totals.totalSpecificBillsBdt).toBe(sameMonth ? 11700 : 11200);
+    expect(workspace.monthLedger.totals.totalSavingsBdt).toBe(-8200);
     expect(workspace.employeeAccounts).toHaveLength(1);
     expect(workspace.employeeAccounts[0].employeeName).toBe('Karim Mia');
     expect(workspace.employeeAccounts[0].advancesAndAllowancesBdt).toBe(1000);

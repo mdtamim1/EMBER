@@ -90,11 +90,13 @@ export interface ComputedSettlementDay {
   waterBillBdt: number;
   electricityBillBdt: number;
   shopRentBdt: number;
+  specificBillsTotalBdt: number;
   utilityTotalBdt: number;
   employMiscBdt: number;
   employPayoutsBdt: number;
   employTotalBdt: number;
   todaySavingsBdt: number;
+  netSavingsDeltaBdt: number;
   totalExpensesBdt: number;
   operatingSurplusBdt: number;
   hasNegativeSellWarning: boolean;
@@ -117,8 +119,12 @@ export interface ComputedSettlementTotals {
   totalWaterBillBdt: number;
   totalElectricityBillBdt: number;
   totalShopRentBdt: number;
+  totalSpecificBillsBdt: number;
   totalUtilityBdt: number;
   totalEmployBdt: number;
+  grossTodaySavingsBdt: number;
+  monthNetSavingsBdt: number;
+  carryInSavingsBdt: number;
   totalSavingsBdt: number;
   totalExpensesBdt: number;
   operatingNetProfitBdt: number;
@@ -131,6 +137,7 @@ export interface ComputedSettlementMonth {
   monthKey: string;
   monthLabel: string;
   carryInFromPriorMonthBdt: number;
+  carryInSavingsBdt: number;
   days: ComputedSettlementDay[];
   totals: ComputedSettlementTotals;
   auditHealth: {
@@ -152,7 +159,9 @@ export interface MonthlyFolderSummary {
   totalExpensesBdt: number;
   totalBillsBdt: number;
   totalEmployBdt: number;
+  monthNetSavingsBdt: number;
   totalSavingsBdt: number;
+  closingSavingsBdt: number;
   closingCashInBdt: number;
   verifiedDaysCount: number;
 }
@@ -209,6 +218,7 @@ export function calculateTodaySell(input: {
   todaySavingsBdt: number;
 }): {
   utilityTotalBdt: number;
+  specificBillsTotalBdt: number;
   totalExpensesBdt: number;
   todaySellBdt: number;
   hasNegativeSellWarning: boolean;
@@ -216,21 +226,24 @@ export function calculateTodaySell(input: {
   const prevCash = nonNegativeBdt(input.prevCashBdt);
   const cashIn = nonNegativeBdt(input.cashInBdt);
   const bazar = nonNegativeBdt(input.bazarBdt);
-  const utilityTotal = roundBdt(
-    nonNegativeBdt(input.dailyUtilityBdt) +
-      nonNegativeBdt(input.waterBillBdt) +
+  const dailyUtility = nonNegativeBdt(input.dailyUtilityBdt);
+  const specificBillsTotal = roundBdt(
+    nonNegativeBdt(input.waterBillBdt) +
       nonNegativeBdt(input.electricityBillBdt) +
       nonNegativeBdt(input.shopRentBdt),
   );
+  const utilityTotal = roundBdt(dailyUtility + specificBillsTotal);
   const employTotal = nonNegativeBdt(input.employTotalBdt);
   const todaySavings = nonNegativeBdt(input.todaySavingsBdt);
   const totalExpenses = roundBdt(bazar + utilityTotal + employTotal);
 
   // Core cash drawer conservation equation:
-  // Prev Cash + Today Sell = Cash In + Bazar + Utility (incl. bills) + Employ + Today Savings
-  const todaySell = roundBdt(cashIn + totalExpenses + todaySavings - prevCash);
+  // Prev Cash + Today Sell = Cash In + Bazar + Daily Utility + Employ + Today Savings
+  // Fixed bills (Pani + Current + Dokan Vara) are paid out of Total Savings separately.
+  const todaySell = roundBdt(cashIn + bazar + dailyUtility + employTotal + todaySavings - prevCash);
   return {
     utilityTotalBdt: utilityTotal,
+    specificBillsTotalBdt: specificBillsTotal,
     totalExpensesBdt: totalExpenses,
     todaySellBdt: todaySell,
     hasNegativeSellWarning: todaySell < 0,
@@ -242,8 +255,9 @@ export function buildSettlementMonthLedger(params: {
   rows: DailyMoneySettlementLike[];
   payouts?: StaffPayoutLike[];
   carryInFromPriorMonthBdt?: number;
+  carryInSavingsBdt?: number;
 }): ComputedSettlementMonth {
-  const { monthKey, payouts = [], carryInFromPriorMonthBdt = 0 } = params;
+  const { monthKey, payouts = [], carryInFromPriorMonthBdt = 0, carryInSavingsBdt = 0 } = params;
   const sortedRows = [...params.rows]
     .filter((r) => r.month_key === monthKey || r.settlement_date.startsWith(`${monthKey}-`))
     .sort((a, b) => a.settlement_date.localeCompare(b.settlement_date));
@@ -317,11 +331,13 @@ export function buildSettlementMonthLedger(params: {
       waterBillBdt,
       electricityBillBdt,
       shopRentBdt,
+      specificBillsTotalBdt: calc.specificBillsTotalBdt,
       utilityTotalBdt: calc.utilityTotalBdt,
       employMiscBdt,
       employPayoutsBdt,
       employTotalBdt,
       todaySavingsBdt,
+      netSavingsDeltaBdt: roundBdt(todaySavingsBdt - calc.specificBillsTotalBdt),
       totalExpensesBdt: calc.totalExpensesBdt,
       operatingSurplusBdt: roundBdt(calc.todaySellBdt - calc.totalExpensesBdt),
       hasNegativeSellWarning: calc.hasNegativeSellWarning,
@@ -375,11 +391,20 @@ export function buildSettlementMonthLedger(params: {
   const roundedSell = roundBdt(totalSell);
   const roundedExpenses = roundBdt(totalExpenses);
   const operatingNetProfitBdt = roundBdt(roundedSell - roundedExpenses);
+  const roundedWater = roundBdt(totalWaterBill);
+  const roundedElectric = roundBdt(totalElectricityBill);
+  const roundedRent = roundBdt(totalShopRent);
+  const totalSpecificBillsBdt = roundBdt(roundedWater + roundedElectric + roundedRent);
+  const grossTodaySavingsBdt = roundBdt(totalSavings);
+  const monthNetSavingsBdt = roundBdt(grossTodaySavingsBdt - totalSpecificBillsBdt);
+  const priorSavings = roundBdt(carryInSavingsBdt);
+  const totalSavingsBdt = roundBdt(priorSavings + monthNetSavingsBdt);
 
   return {
     monthKey,
     monthLabel: formatMonthLabel(monthKey),
     carryInFromPriorMonthBdt: nonNegativeBdt(carryInFromPriorMonthBdt),
+    carryInSavingsBdt: priorSavings,
     days,
     totals: {
       daysLogged: days.length,
@@ -388,12 +413,16 @@ export function buildSettlementMonthLedger(params: {
       totalSellBdt: roundedSell,
       totalBazarBdt: roundBdt(totalBazar),
       totalDailyUtilityBdt: roundBdt(totalDailyUtility),
-      totalWaterBillBdt: roundBdt(totalWaterBill),
-      totalElectricityBillBdt: roundBdt(totalElectricityBill),
-      totalShopRentBdt: roundBdt(totalShopRent),
+      totalWaterBillBdt: roundedWater,
+      totalElectricityBillBdt: roundedElectric,
+      totalShopRentBdt: roundedRent,
+      totalSpecificBillsBdt,
       totalUtilityBdt: roundBdt(totalUtility),
       totalEmployBdt: roundBdt(totalEmploy),
-      totalSavingsBdt: roundBdt(totalSavings),
+      grossTodaySavingsBdt,
+      monthNetSavingsBdt,
+      carryInSavingsBdt: priorSavings,
+      totalSavingsBdt,
       totalExpensesBdt: roundedExpenses,
       operatingNetProfitBdt,
       operatingMarginPct:
@@ -415,8 +444,9 @@ export function buildMonthlyFoldersSummary(params: {
   year: number;
   rows: DailyMoneySettlementLike[];
   priorYearCarryInBdt?: number;
+  priorYearCarryInSavingsBdt?: number;
 }): MonthlyFolderSummary[] {
-  const { year, rows, priorYearCarryInBdt = 0 } = params;
+  const { year, rows, priorYearCarryInBdt = 0, priorYearCarryInSavingsBdt = 0 } = params;
   const rowsByMonth = new Map<string, DailyMoneySettlementLike[]>();
   for (const row of rows) {
     const key = row.month_key || row.settlement_date.slice(0, 7);
@@ -427,6 +457,7 @@ export function buildMonthlyFoldersSummary(params: {
   }
 
   let rollingCarryIn = nonNegativeBdt(priorYearCarryInBdt);
+  let rollingSavings = roundBdt(priorYearCarryInSavingsBdt);
   const folders: MonthlyFolderSummary[] = [];
 
   for (let month = 1; month <= 12; month += 1) {
@@ -436,6 +467,7 @@ export function buildMonthlyFoldersSummary(params: {
       monthKey,
       rows: rowsByMonth.get(monthKey) ?? [],
       carryInFromPriorMonthBdt: rollingCarryIn,
+      carryInSavingsBdt: rollingSavings,
     });
 
     folders.push({
@@ -446,18 +478,17 @@ export function buildMonthlyFoldersSummary(params: {
       daysLogged: monthLedger.totals.daysLogged,
       totalSellBdt: monthLedger.totals.totalSellBdt,
       totalExpensesBdt: monthLedger.totals.totalExpensesBdt,
-      totalBillsBdt: roundBdt(
-        monthLedger.totals.totalWaterBillBdt +
-          monthLedger.totals.totalElectricityBillBdt +
-          monthLedger.totals.totalShopRentBdt,
-      ),
+      totalBillsBdt: monthLedger.totals.totalSpecificBillsBdt,
       totalEmployBdt: monthLedger.totals.totalEmployBdt,
-      totalSavingsBdt: monthLedger.totals.totalSavingsBdt,
+      monthNetSavingsBdt: monthLedger.totals.monthNetSavingsBdt,
+      totalSavingsBdt: monthLedger.totals.monthNetSavingsBdt,
+      closingSavingsBdt: monthLedger.totals.totalSavingsBdt,
       closingCashInBdt: monthLedger.totals.closingCashInBdt,
       verifiedDaysCount: monthLedger.auditHealth.verifiedDaysCount,
     });
 
     rollingCarryIn = monthLedger.totals.closingCashInBdt;
+    rollingSavings = monthLedger.totals.totalSavingsBdt;
   }
 
   return folders;
@@ -608,7 +639,7 @@ export function buildSettlementMonthCsv(monthLedger: ComputedSettlementMonth): s
     monthLedger.totals.totalUtilityBdt,
     monthLedger.totals.totalEmployBdt,
     monthLedger.totals.totalSavingsBdt,
-    `Margin ${monthLedger.totals.operatingMarginPct}%`,
+    `Saved ${monthLedger.totals.grossTodaySavingsBdt} - Bills ${monthLedger.totals.totalSpecificBillsBdt} | Margin ${monthLedger.totals.operatingMarginPct}%`,
     '',
     '',
     `${monthLedger.auditHealth.verifiedDaysCount}/${monthLedger.totals.daysLogged} verified`,

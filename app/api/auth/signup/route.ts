@@ -19,28 +19,12 @@ const signupSchema = z.object({
   email: z.string().trim().email('Enter a valid email address.').max(160),
   phone: z.string().trim().min(8, 'Enter a valid mobile number.').max(20),
   password: z.string().min(6, 'Password must be at least 6 characters.').max(72),
-  accountType: z.enum(['staff', 'admin']).optional().default('staff'),
   faceSamples: z.array(faceSampleSchema).length(FACE_ANGLES.length).optional(),
   photoDataUrl: z.string().optional(),
 });
 
 export async function GET() {
-  if (!hasSupabaseServiceKey()) {
-    return NextResponse.json({ adminExists: true });
-  }
-  try {
-    const adminDb = createAdminClient();
-    const { count } = await adminDb
-      .from('users')
-      .select('id', { count: 'exact', head: true })
-      .eq('role', 'admin');
-    return NextResponse.json(
-      { adminExists: (count ?? 0) > 0 },
-      { headers: { 'Cache-Control': 'no-store, max-age=0' } },
-    );
-  } catch {
-    return NextResponse.json({ adminExists: true });
-  }
+  return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
 }
 
 export async function POST(request: Request) {
@@ -87,10 +71,11 @@ export async function POST(request: Request) {
 
   const adminDb = createAdminClient();
 
-  const [{ data: existingPhone }, { count: existingAdmins }] = await Promise.all([
-    adminDb.from('users').select('id').eq('phone', e164Phone).maybeSingle(),
-    adminDb.from('users').select('id', { count: 'exact', head: true }).eq('role', 'admin'),
-  ]);
+  const { data: existingPhone } = await adminDb
+    .from('users')
+    .select('id')
+    .eq('phone', e164Phone)
+    .maybeSingle();
 
   if (existingPhone) {
     return NextResponse.json(
@@ -99,12 +84,11 @@ export async function POST(request: Request) {
     );
   }
 
-  // Only allow creating the very first Admin when zero admins exist in the database
-  const assignedRole: 'admin' | 'staff' =
-    parsed.data.accountType === 'admin' && (existingAdmins ?? 0) === 0 ? 'admin' : 'staff';
+  // Public self-signup registers Staff accounts only
+  const assignedRole = 'staff' as const;
 
   const faceSamples = parsed.data.faceSamples;
-  if (assignedRole === 'staff' && (!faceSamples || faceSamples.length !== FACE_ANGLES.length)) {
+  if (!faceSamples || faceSamples.length !== FACE_ANGLES.length) {
     return NextResponse.json(
       { error: 'Complete 5-angle face verification setup to finish staff sign up.' },
       { status: 400 },
@@ -182,7 +166,7 @@ export async function POST(request: Request) {
 
   await adminDb.from('audit_log').insert({
     actor_id: userId,
-    action: assignedRole === 'admin' ? 'owner_admin_signed_up' : 'staff_signed_up',
+    action: 'staff_signed_up',
     entity_type: 'users',
     entity_id: userId,
     details: {

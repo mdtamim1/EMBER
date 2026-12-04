@@ -120,17 +120,20 @@ describe('Google Sheets settlement payload & helper formatting', () => {
       'Employ Total (BDT)',
       'Today Savings (BDT)',
     ]);
-    // Daily data row: Today Sell = 520 + 5920 + 1200 + 2000 + 100 - 640 = 9100
+    // Daily data row: Today Sell = 520 + 5920 + 1000 (Daily Misc only; 200 water bill is from savings) + 2000 + 100 - 640 = 8900
     expect(payload.values[5].slice(0, 8)).toEqual([
       '2026-12-01',
       520,
-      9100,
+      8900,
       5920,
       1200,
       2000,
       100,
       200,
     ]);
+    // Totals row: Remaining Total Savings = 100 saved - 200 water bill = -100
+    expect(payload.values[payload.totalsRowIndex - 1]?.[5]).toBe(2000);
+    expect(payload.values[payload.totalsRowIndex - 1]?.[6]).toBe(-100);
   });
 
   it('embeds target spreadsheet ID and sync secret cleanly in generated Apps Script', () => {

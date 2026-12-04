@@ -16,6 +16,7 @@ import {
   type StaffPayoutLike,
 } from '@/features/settlement';
 import { SHOP_TIMEZONE } from '@/lib/constants';
+import { loadPriorSavingsBalanceBeforeDate } from '@/server/settlement';
 import type { Database } from '@/types/database';
 
 export interface SheetSyncAttemptResult {
@@ -200,34 +201,42 @@ async function buildMonthPayloadForSync(
 ): Promise<GoogleSheetSyncPayload> {
   const monthStart = `${monthKey}-01`;
 
-  const [monthRowsRes, priorLastRes, payoutsRes, employeesRes, usersRes, profilesRes] =
-    await Promise.all([
-      db
-        .from('daily_money_settlements')
-        .select('*')
-        .eq('month_key', monthKey)
-        .order('settlement_date', { ascending: true }),
-      db
-        .from('daily_money_settlements')
-        .select('cash_in_bdt')
-        .lt('settlement_date', monthStart)
-        .order('settlement_date', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      db
-        .from('money_staff_payouts')
-        .select('*')
-        .eq('month_key', monthKey)
-        .order('payout_date', { ascending: true })
-        .order('created_at', { ascending: true }),
-      db
-        .from('shop_employees')
-        .select('*')
-        .order('active', { ascending: false })
-        .order('name', { ascending: true }),
-      db.from('users').select('id, name'),
-      db.from('staff_public_profiles').select('id, name'),
-    ]);
+  const [
+    monthRowsRes,
+    priorLastRes,
+    carryInSavingsBdt,
+    payoutsRes,
+    employeesRes,
+    usersRes,
+    profilesRes,
+  ] = await Promise.all([
+    db
+      .from('daily_money_settlements')
+      .select('*')
+      .eq('month_key', monthKey)
+      .order('settlement_date', { ascending: true }),
+    db
+      .from('daily_money_settlements')
+      .select('cash_in_bdt')
+      .lt('settlement_date', monthStart)
+      .order('settlement_date', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    loadPriorSavingsBalanceBeforeDate(db, monthStart),
+    db
+      .from('money_staff_payouts')
+      .select('*')
+      .eq('month_key', monthKey)
+      .order('payout_date', { ascending: true })
+      .order('created_at', { ascending: true }),
+    db
+      .from('shop_employees')
+      .select('*')
+      .order('active', { ascending: false })
+      .order('name', { ascending: true }),
+    db.from('users').select('id, name'),
+    db.from('staff_public_profiles').select('id, name'),
+  ]);
 
   const monthRows = (monthRowsRes.data ?? []) as DailyMoneySettlementLike[];
   const employeesList = (employeesRes.data ?? []) as ShopEmployeeLike[];
@@ -257,6 +266,7 @@ async function buildMonthPayloadForSync(
     rows: monthRows,
     payouts,
     carryInFromPriorMonthBdt,
+    carryInSavingsBdt,
   });
 
   const employeeAccounts = computeEmployeeAccountsForMonth({
