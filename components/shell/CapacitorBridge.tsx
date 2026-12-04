@@ -7,6 +7,7 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { WifiOff } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
+import { AppUpdateChecker } from '@/components/shell/AppUpdateChecker';
 import { configureNativeShell, isNativeApp } from '@/lib/capacitor';
 import { triggerHaptic } from '@/lib/haptics';
 
@@ -162,16 +163,19 @@ export function CapacitorBridge() {
     };
   }, [pushToast, router]);
 
-  if (!isOffline) return null;
-
   return (
-    <div
-      role="status"
-      aria-live="assertive"
-      className="fixed inset-x-3 top-[calc(0.5rem+env(safe-area-inset-top,var(--safe-area-inset-top,0px)))] z-[95] mx-auto flex max-w-md items-center justify-center gap-2 rounded-full border border-[#E5231B]/50 bg-[#1B0C0B]/95 px-4 py-2 text-xs font-semibold text-[#FFE0D6] shadow-lg backdrop-blur-xl"
-    >
-      <WifiOff className="h-3.5 w-3.5 text-[#FF6B6B]" />
-      <span>No internet connection · Waiting to reconnect</span>
-    </div>
+    <>
+      <AppUpdateChecker />
+      {isOffline && (
+        <div
+          role="status"
+          aria-live="assertive"
+          className="fixed inset-x-3 top-[calc(0.5rem+env(safe-area-inset-top,var(--safe-area-inset-top,0px)))] z-[95] mx-auto flex max-w-md items-center justify-center gap-2 rounded-full border border-[#E5231B]/50 bg-[#1B0C0B]/95 px-4 py-2 text-xs font-semibold text-[#FFE0D6] shadow-lg backdrop-blur-xl"
+        >
+          <WifiOff className="h-3.5 w-3.5 text-[#FF6B6B]" />
+          <span>No internet connection · Waiting to reconnect</span>
+        </div>
+      )}
+    </>
   );
 }

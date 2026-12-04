@@ -122,6 +122,16 @@ jobs:
           cp "$APK_SRC" dist-android/EMBER-release.apk
           cp "$APK_SRC" dist-android/EMBER-android.apk
           cp "$AAB_SRC" dist-android/EMBER-playstore.aab
+          node -e "
+            const fs = require('fs');
+            fs.writeFileSync('dist-android/version.json', JSON.stringify({
+              versionCode: Number(process.env.EMBER_VERSION_CODE),
+              versionName: process.env.EMBER_VERSION_NAME,
+              apkUrl: 'https://github.com/mdtamim1/EMBER/releases/download/latest-android-apk/EMBER-release.apk',
+              notes: 'In-app auto-update, 0-MB offline attendance & sync, strict shop GPS geofence, and one-time location permissions.',
+              publishedAt: new Date().toISOString()
+            }, null, 2) + '\n');
+          "
           ls -lh dist-android/
 
       - name: Upload Release workflow artifacts
@@ -138,11 +148,12 @@ jobs:
           name: EMBER Android Release (APK + AAB)
           body: |
             Installable EMBER Android Release (`com.ember.attendance` v${{ env.EMBER_VERSION_NAME }} / build ${{ env.EMBER_VERSION_CODE }}) targeting `https://ember-cyan-one.vercel.app`.
-            - Includes Android hardware Back button navigation + double-back exit, Edge-to-Edge dark `SystemBars`, Capacitor Haptics, Local Shift Notifications, and WebView front-camera permissions.
+            - Includes Android hardware Back button navigation + double-back exit, Edge-to-Edge dark `SystemBars`, Capacitor Haptics, Local Shift Notifications, Offline 0-MB Selfie Check-In Queue, In-App Auto-Updater, and WebView front-camera permissions.
             - Signing mode: `${{ env.EMBER_SIGNING_MODE }}` (`EMBER-release.apk` / `EMBER-android.apk` for direct install, `EMBER-playstore.aab` for Google Play Console once release keystore secrets are added).
           files: |
             dist-android/EMBER-android.apk
             dist-android/EMBER-release.apk
             dist-android/EMBER-playstore.aab
+            dist-android/version.json
           overwrite_files: true
           make_latest: true
