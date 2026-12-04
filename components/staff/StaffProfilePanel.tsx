@@ -2,7 +2,8 @@
 
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { formatInTimeZone } from 'date-fns-tz';
-import { Camera, KeyRound, Phone, ShieldAlert, ShieldCheck, Volume2 } from 'lucide-react';
+import { Camera, KeyRound, LogOut, Phone, ShieldAlert, ShieldCheck, Volume2 } from 'lucide-react';
+import { SignOutConfirmButton } from '@/components/shell/SignOutConfirmButton';
 import { TiltCard } from '@/components/three';
 import { AvatarFireRing, Badge, GlassCard, GlowButton, Input, useToast } from '@/components/ui';
 import { SHOP_TIMEZONE } from '@/lib/constants';
@@ -399,6 +400,19 @@ export function StaffProfilePanel({
             </GlowButton>
           )}
         </div>
+      </GlassCard>
+
+      <GlassCard variant="default" className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <LogOut className="h-4 w-4 text-[#FF6B6B]" />
+          <div>
+            <h3 className="font-display text-sm font-bold text-[#FFF7F2]">Account Session</h3>
+            <p className="text-xs text-[#9B8A82]">
+              You stay signed in automatically until you manually confirm logging out.
+            </p>
+          </div>
+        </div>
+        <SignOutConfirmButton variant="button" />
       </GlassCard>
     </div>
   );

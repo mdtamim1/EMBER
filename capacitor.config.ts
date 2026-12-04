@@ -5,13 +5,14 @@ const config: CapacitorConfig = {
   appName: 'EMBER',
   webDir: 'capacitor-web',
   server: {
-    url: 'https://ember-cyan-one.vercel.app',
+    url: 'https://ember-cyan-one.vercel.app/staff',
     cleartext: false,
     allowNavigation: ['ember-cyan-one.vercel.app', 'ember-tamim-labs.vercel.app', '*.supabase.co'],
   },
   android: {
     backgroundColor: '#0A0706',
     allowMixedContent: false,
+    appendUserAgent: 'EMBERAndroidApp/1.0',
   },
   plugins: {
     SystemBars: {

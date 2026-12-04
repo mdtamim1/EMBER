@@ -1,8 +1,11 @@
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { AdminPortalClient } from '@/components/admin/AdminPortalClient';
 import type { SafeAdminStaffMember } from '@/components/admin/AdminStaffPanel';
 import type { AdminPendingHandoverItem } from '@/components/shifts/AdminPendingHandoversPanel';
 import { addDaysDhakaKey } from '@/features/admin/schedule-helpers';
 import { getDhakaShopWeekRange } from '@/features/ledger';
+import { isAndroidAppUserAgent } from '@/lib/app-context';
 import { hasSupabaseServiceKey } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
@@ -37,6 +40,10 @@ function getAdminScheduleRange(todayDhaka: string): { start: string; end: string
 }
 
 export default async function AdminPanelPage() {
+  if (isAndroidAppUserAgent((await headers()).get('user-agent'))) {
+    redirect('/staff');
+  }
+
   const session = await requireAuthenticatedRole('admin');
   const supabase = await createClient();
   const storageClient = await getAdminOrSessionClient();

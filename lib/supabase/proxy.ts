@@ -1,5 +1,6 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { isAndroidAppUserAgent } from '@/lib/app-context';
 import { getSupabasePublicConfig } from '@/lib/env';
 
 const PROTECTED_PREFIXES = ['/staff', '/admin'];
@@ -55,10 +56,15 @@ export async function updateSession(request: NextRequest) {
   }
 
   const pathname = request.nextUrl.pathname;
+  const isAndroidApp = isAndroidAppUserAgent(request.headers.get('user-agent'));
 
   if (pathname === '/') {
     const destUrl = request.nextUrl.clone();
-    destUrl.pathname = userId ? (jwtRole === 'admin' ? '/admin' : '/staff') : '/login';
+    destUrl.pathname = userId
+      ? !isAndroidApp && jwtRole === 'admin'
+        ? '/admin'
+        : '/staff'
+      : '/login';
     destUrl.search = '';
     return NextResponse.redirect(destUrl);
   }
@@ -70,19 +76,19 @@ export async function updateSession(request: NextRequest) {
   if (isProtected && !userId) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = '/login';
-    loginUrl.searchParams.set('next', pathname);
+    loginUrl.searchParams.set('next', isAndroidApp ? '/staff' : pathname);
     return NextResponse.redirect(loginUrl);
   }
 
   if (userId && pathname === '/login' && !request.nextUrl.searchParams.has('error')) {
     const destUrl = request.nextUrl.clone();
-    destUrl.pathname = jwtRole === 'admin' ? '/admin' : '/staff';
+    destUrl.pathname = !isAndroidApp && jwtRole === 'admin' ? '/admin' : '/staff';
     destUrl.search = '';
     return NextResponse.redirect(destUrl);
   }
 
   if (userId && pathname.startsWith('/admin')) {
-    if (jwtRole !== 'admin') {
+    if (isAndroidApp || jwtRole !== 'admin') {
       const staffUrl = request.nextUrl.clone();
       staffUrl.pathname = '/staff';
       return NextResponse.redirect(staffUrl);

@@ -16,6 +16,8 @@ import {
 import { DhakaClockPill } from '@/components/shell';
 import { FlameOrb, PageTransition, TiltCard } from '@/components/three';
 import { Badge, EmberLogo, GlowButton, Input, useToast } from '@/components/ui';
+import { isAndroidAppUserAgent } from '@/lib/app-context';
+import { isNativeApp } from '@/lib/capacitor';
 import { createClient } from '@/lib/supabase/client';
 import { cn, normalizePhoneE164 } from '@/lib/utils';
 
@@ -50,23 +52,28 @@ export default function LoginPage() {
       resolvedRole = profile?.role === 'admin' ? 'admin' : 'staff';
     }
 
+    const runningStaffApp = isNativeApp() || isAndroidAppUserAgent(navigator.userAgent);
+    const destRole = runningStaffApp ? 'staff' : resolvedRole;
+
     pushToast({
       title: 'Signed In · Welcome to EMBER',
       description:
-        resolvedRole === 'admin'
-          ? 'Opening Admin Command Center (session stays active until Sign Out).'
-          : 'Opening your Staff Portal (session stays active until Sign Out).',
+        destRole === 'admin'
+          ? 'Opening Admin Command Center (session stays active until Log Out).'
+          : 'Opening your Staff Portal (session stays active until Log Out).',
       variant: 'success',
     });
 
     const params = new URLSearchParams(window.location.search);
     const nextParam = params.get('next');
-    if (nextParam === '/admin' && resolvedRole === 'admin') {
+    if (destRole === 'staff') {
+      router.replace('/staff');
+    } else if (nextParam === '/admin') {
       router.replace('/admin');
     } else if (nextParam === '/staff') {
       router.replace('/staff');
     } else {
-      router.replace(resolvedRole === 'admin' ? '/admin' : '/staff');
+      router.replace('/admin');
     }
     router.refresh();
   };

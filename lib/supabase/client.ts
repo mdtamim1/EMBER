@@ -3,6 +3,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabasePublicConfig } from '@/lib/env';
 import type { Database } from '@/types/database';
 
+const PERSISTENT_SESSION_MAX_AGE = 60 * 60 * 24 * 365; // 1 year until explicit Sign Out
+
 let browserClient: SupabaseClient<Database> | null = null;
 
 export function createClient(): SupabaseClient<Database> {
@@ -15,6 +17,12 @@ export function createClient(): SupabaseClient<Database> {
     );
   }
 
-  browserClient = createBrowserClient<Database>(config.url, config.key);
+  browserClient = createBrowserClient<Database>(config.url, config.key, {
+    cookieOptions: {
+      maxAge: PERSISTENT_SESSION_MAX_AGE,
+      path: '/',
+      sameSite: 'lax',
+    },
+  });
   return browserClient;
 }

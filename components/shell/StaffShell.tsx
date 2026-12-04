@@ -1,13 +1,16 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Bell, Clock, LogOut, Shield } from 'lucide-react';
+import { Bell, Clock, Shield } from 'lucide-react';
 import { AvatarFireRing } from '@/components/ui/AvatarFireRing';
 import { EmberLogo } from '@/components/ui/EmberLogo';
+import { isAndroidAppUserAgent } from '@/lib/app-context';
+import { isNativeApp } from '@/lib/capacitor';
 import { cn } from '@/lib/utils';
 import { DhakaClockPill } from './DhakaClockPill';
 import { MobileBottomNav, type StaffNavKey } from './MobileBottomNav';
+import { SignOutConfirmButton } from './SignOutConfirmButton';
 
 interface StaffShellProps {
   children: ReactNode;
@@ -24,6 +27,18 @@ interface StaffShellProps {
   className?: string;
 }
 
+function subscribeNoop() {
+  return () => undefined;
+}
+
+function getAppModeSnapshot(): boolean {
+  return isNativeApp() || isAndroidAppUserAgent(navigator.userAgent);
+}
+
+function getAppModeServerSnapshot(): boolean {
+  return false;
+}
+
 export function StaffShell({
   children,
   activeTab = 'home',
@@ -38,6 +53,12 @@ export function StaffShell({
   containedPreview = false,
   className,
 }: StaffShellProps) {
+  const hideAdminInApp = useSyncExternalStore(
+    subscribeNoop,
+    getAppModeSnapshot,
+    getAppModeServerSnapshot,
+  );
+
   return (
     <div
       className={cn(
@@ -65,7 +86,7 @@ export function StaffShell({
           <div className="flex items-center gap-2 sm:gap-3">
             <DhakaClockPill compact className="hidden xs:inline-flex sm:inline-flex" />
 
-            {canSwitchToAdmin && (
+            {canSwitchToAdmin && !hideAdminInApp && (
               <Link
                 href="/admin"
                 title="Switch to Admin Panel"
@@ -105,18 +126,7 @@ export function StaffShell({
               )}
             </button>
 
-            {showSignOut && (
-              <form action="/auth/signout" method="post">
-                <button
-                  type="submit"
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#D7C7BF] transition hover:border-[#E5231B]/50 hover:text-[#FF6B6B]"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </form>
-            )}
+            {showSignOut && <SignOutConfirmButton variant="icon" />}
 
             {onSelectTab ? (
               <button

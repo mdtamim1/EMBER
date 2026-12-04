@@ -11,7 +11,6 @@ import {
   ChevronRight,
   History,
   LayoutDashboard,
-  LogOut,
   ScanFace,
   Settings,
   Smartphone,
@@ -22,6 +21,7 @@ import { Badge } from '@/components/ui/Badge';
 import { EmberLogo } from '@/components/ui/EmberLogo';
 import { EMBER_SPRING } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { SignOutConfirmButton } from './SignOutConfirmButton';
 
 export type AdminSectionKey =
   | 'dashboard'
@@ -219,20 +219,7 @@ export function AdminSidebar({
             </div>
           )}
         </div>
-        {showSignOut && (
-          <form action="/auth/signout" method="post">
-            <button
-              type="submit"
-              className={cn(
-                'flex w-full cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs font-medium text-[#D7C7BF] transition hover:border-[#E5231B]/45 hover:text-[#FF6B6B]',
-                collapsed && 'justify-center px-0',
-              )}
-            >
-              <LogOut className="h-3.5 w-3.5 shrink-0" />
-              {!collapsed && <span>Sign Out</span>}
-            </button>
-          </form>
-        )}
+        {showSignOut && <SignOutConfirmButton variant="sidebar" collapsed={collapsed} />}
       </div>
     </aside>
   );
