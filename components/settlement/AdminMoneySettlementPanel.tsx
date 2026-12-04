@@ -2,24 +2,6 @@
 
 import { useCallback, useMemo, useState, type FormEvent } from 'react';
 import { formatInTimeZone } from 'date-fns-tz';
-import {
-  Banknote,
-  BarChart3,
-  Download,
-  Droplets,
-  FileSpreadsheet,
-  History,
-  Home,
-  KeyRound,
-  Pencil,
-  Plus,
-  Receipt,
-  ShieldCheck,
-  Trash2,
-  Users,
-  Wallet,
-  Zap,
-} from 'lucide-react';
 import { Badge, GlassCard, GlowButton, Input, Modal, useToast } from '@/components/ui';
 import {
   buildSettlementMonthCsv,
@@ -585,10 +567,7 @@ export function AdminMoneySettlementPanel({
     <div className="space-y-5">
       {/* Header Bar */}
       <GlassCard variant="default" className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#FF6A1A]/18 text-[#FFB347]">
-            <Wallet className="h-5 w-5" />
-          </div>
+        <div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-lg font-bold text-[#FFF7F2]">
@@ -604,20 +583,10 @@ export function AdminMoneySettlementPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <GlowButton
-            variant="secondary"
-            size="sm"
-            leftIcon={<FileSpreadsheet className="h-3.5 w-3.5" />}
-            onClick={handleExportCsv}
-          >
+          <GlowButton variant="secondary" size="sm" onClick={handleExportCsv}>
             Export CSV
           </GlowButton>
-          <GlowButton
-            variant="secondary"
-            size="sm"
-            leftIcon={<Download className="h-3.5 w-3.5" />}
-            onClick={handleExportPdf}
-          >
+          <GlowButton variant="secondary" size="sm" onClick={handleExportPdf}>
             Audit PDF
           </GlowButton>
         </div>
@@ -691,13 +660,12 @@ export function AdminMoneySettlementPanel({
       <div className="flex flex-wrap gap-2 rounded-2xl border border-white/[0.08] bg-[#120C0A]/85 p-1.5">
         {(
           [
-            { key: 'sheet', label: 'Daily Hishab Sheet', icon: Banknote },
-            { key: 'bills', label: 'Utility & Shop Bills', icon: Receipt },
-            { key: 'staff', label: 'Employ Salary & Partners', icon: Users },
-            { key: 'audit', label: 'Business Audit & Trail', icon: BarChart3 },
+            { key: 'sheet', label: 'Daily Hishab Sheet' },
+            { key: 'bills', label: 'Utility & Shop Bills' },
+            { key: 'staff', label: 'Employ Salary & Partners' },
+            { key: 'audit', label: 'Business Audit & Trail' },
           ] as const
         ).map((tab) => {
-          const Icon = tab.icon;
           const active = subTab === tab.key;
           return (
             <button
@@ -711,7 +679,6 @@ export function AdminMoneySettlementPanel({
                   : 'text-[#A8948B] hover:bg-white/[0.05] hover:text-[#FFF7F2]',
               )}
             >
-              <Icon className="h-3.5 w-3.5" />
               <span>{tab.label}</span>
             </button>
           );
@@ -728,7 +695,6 @@ export function AdminMoneySettlementPanel({
             <GlowButton
               variant={showEntryForm ? 'secondary' : 'primary'}
               size="sm"
-              leftIcon={<Plus className="h-3.5 w-3.5" />}
               onClick={() => {
                 setEditingDay(null);
                 setShowEntryForm((v) => !v);
@@ -778,37 +744,27 @@ export function AdminMoneySettlementPanel({
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <GlassCard variant="default" className="space-y-1">
-              <div className="flex items-center gap-2 text-xs text-sky-300">
-                <Droplets className="h-4 w-4" />
-                <span>Pani Bill ({monthLedger.monthLabel})</span>
-              </div>
+              <span className="text-xs font-medium text-sky-300">
+                Pani Bill ({monthLedger.monthLabel})
+              </span>
               <p className="font-mono text-xl font-bold text-[#FFF7F2]">
                 {formatBdt(totals.totalWaterBillBdt)}
               </p>
             </GlassCard>
             <GlassCard variant="default" className="space-y-1">
-              <div className="flex items-center gap-2 text-xs text-amber-300">
-                <Zap className="h-4 w-4" />
-                <span>Current Bill</span>
-              </div>
+              <span className="text-xs font-medium text-amber-300">Current Bill</span>
               <p className="font-mono text-xl font-bold text-[#FFF7F2]">
                 {formatBdt(totals.totalElectricityBillBdt)}
               </p>
             </GlassCard>
             <GlassCard variant="default" className="space-y-1">
-              <div className="flex items-center gap-2 text-xs text-orange-300">
-                <Home className="h-4 w-4" />
-                <span>Dokan Vara (Shop Rent)</span>
-              </div>
+              <span className="text-xs font-medium text-orange-300">Dokan Vara (Shop Rent)</span>
               <p className="font-mono text-xl font-bold text-[#FFF7F2]">
                 {formatBdt(totals.totalShopRentBdt)}
               </p>
             </GlassCard>
             <GlassCard variant="default" className="space-y-1">
-              <div className="flex items-center gap-2 text-xs text-[#D7C7BF]">
-                <Receipt className="h-4 w-4 text-[#FFB347]" />
-                <span>Daily Utility Misc</span>
-              </div>
+              <span className="text-xs font-medium text-[#D7C7BF]">Daily Utility Misc</span>
               <p className="font-mono text-xl font-bold text-[#FFF7F2]">
                 {formatBdt(totals.totalDailyUtilityBdt)}
               </p>
@@ -930,9 +886,9 @@ export function AdminMoneySettlementPanel({
                       <button
                         type="button"
                         onClick={() => loadBillDateFields(day.settlementDate)}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 text-[10px] text-[#FFF7F2] hover:border-[#FF6A1A]/50"
+                        className="inline-flex h-7 cursor-pointer items-center justify-center rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-[10px] font-medium text-[#FFF7F2] hover:border-[#FF6A1A]/50"
                       >
-                        <Pencil className="h-3 w-3 text-[#FFB347]" /> Edit
+                        Edit
                       </button>
                     </div>
                   </div>
@@ -961,12 +917,7 @@ export function AdminMoneySettlementPanel({
                   advances and pay month-end salaries straight into Daily Hishab.
                 </p>
               </div>
-              <GlowButton
-                variant="primary"
-                size="sm"
-                leftIcon={<Plus className="h-3.5 w-3.5" />}
-                onClick={openAddEmployeeModal}
-              >
+              <GlowButton variant="primary" size="sm" onClick={openAddEmployeeModal}>
                 Add Shop Employee
               </GlowButton>
             </GlassCard>
@@ -1003,9 +954,9 @@ export function AdminMoneySettlementPanel({
                         <button
                           type="button"
                           onClick={() => openEditEmployeeModal(emp)}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-xs text-[#D7C7BF] hover:border-[#FF6A1A]/50 hover:text-[#FFF7F2]"
+                          className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-[#D7C7BF] hover:border-[#FF6A1A]/50 hover:text-[#FFF7F2]"
                         >
-                          <Pencil className="h-3 w-3 text-[#FFB347]" /> Edit Info
+                          Edit Info
                         </button>
                       </div>
 
@@ -1119,18 +1070,18 @@ export function AdminMoneySettlementPanel({
                                 <button
                                   type="button"
                                   onClick={() => openEditPayoutModal(emp, p)}
-                                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-white/10 text-[#D7C7BF] hover:text-[#FFF7F2]"
+                                  className="inline-flex h-6 cursor-pointer items-center justify-center rounded border border-white/12 px-2 text-[10px] font-medium text-[#D7C7BF] hover:border-[#FF6A1A]/50 hover:text-[#FFF7F2]"
                                   title="Edit payout"
                                 >
-                                  <Pencil className="h-3 w-3" />
+                                  Edit
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => void handleDeletePayout(p.id)}
-                                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-white/10 text-rose-300 hover:bg-rose-500/15"
+                                  className="inline-flex h-6 cursor-pointer items-center justify-center rounded border border-white/12 px-2 text-[10px] font-medium text-rose-300 hover:border-rose-400/40 hover:bg-rose-500/15"
                                   title="Delete payout"
                                 >
-                                  <Trash2 className="h-3 w-3" />
+                                  Delete
                                 </button>
                               </div>
                             </div>
@@ -1195,7 +1146,6 @@ export function AdminMoneySettlementPanel({
                             : 'border-white/10 bg-white/[0.04] text-[#D7C7BF] hover:border-[#FF6A1A]/50',
                         )}
                       >
-                        <KeyRound className="h-3.5 w-3.5" />
                         {partner.canEnterDailySettlement
                           ? 'Revoke Today Access'
                           : 'Grant Today Entry Access'}
@@ -1216,15 +1166,10 @@ export function AdminMoneySettlementPanel({
 
           <GlassCard variant="default" className="space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-[#FFB347]" />
-                <h4 className="font-display text-sm font-bold text-[#FFF7F2]">
-                  Immutable Money Settlement Audit Trail ({recentAuditLogs.length})
-                </h4>
-              </div>
-              <Badge variant="gold">
-                <ShieldCheck className="mr-1 h-3 w-3" /> Append-Only Log
-              </Badge>
+              <h4 className="font-display text-sm font-bold text-[#FFF7F2]">
+                Immutable Money Settlement Audit Trail ({recentAuditLogs.length})
+              </h4>
+              <Badge variant="gold">Append-Only Log</Badge>
             </div>
 
             {recentAuditLogs.length === 0 ? (

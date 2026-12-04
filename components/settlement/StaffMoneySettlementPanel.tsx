@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { Banknote, BarChart3, Eye, KeyRound, Lock, Plus, Users, Wallet } from 'lucide-react';
 import { Badge, GlassCard, GlowButton, useToast } from '@/components/ui';
 import { formatBdt, type ComputedSettlementDay } from '@/features/settlement';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
@@ -98,49 +97,32 @@ export function StaffMoneySettlementPanel({
         variant={viewerCanEnterDailySettlement ? 'ember' : 'default'}
         className="flex flex-wrap items-center justify-between gap-3"
       >
-        <div className="flex items-start gap-2.5">
-          <div
-            className={cn(
-              'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl',
-              viewerCanEnterDailySettlement
-                ? 'bg-emerald-500/20 text-emerald-300'
-                : 'bg-white/[0.06] text-[#FFB347]',
-            )}
-          >
-            {viewerCanEnterDailySettlement ? (
-              <KeyRound className="h-4 w-4" />
-            ) : (
-              <Eye className="h-4 w-4" />
-            )}
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-display text-base font-bold text-[#FFF7F2]">
-                Shop Hishab &amp; Business Audit
-              </h2>
-              <Badge variant={viewerCanEnterDailySettlement ? 'approved' : 'neutral'}>
-                {viewerCanEnterDailySettlement
-                  ? isTodayLockedByAdmin
-                    ? 'Today Verified & Locked'
-                    : `Daily Entry Unlocked (${todayDhaka})`
-                  : 'View Mode Only'}
-              </Badge>
-            </div>
-            <p className="mt-0.5 text-xs text-[#B8A59D]">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-base font-bold text-[#FFF7F2]">
+              Shop Hishab &amp; Business Audit
+            </h2>
+            <Badge variant={viewerCanEnterDailySettlement ? 'approved' : 'neutral'}>
               {viewerCanEnterDailySettlement
                 ? isTodayLockedByAdmin
-                  ? 'Today’s hishab has been audited and locked by Shop Owner.'
-                  : `Shop Owner granted temporary Leave Mode access to enter today’s (${todayDhaka}) regular hishab only. Past dates remain locked.`
-                : 'Partner View Mode: inspect monthly folders, daily sales, expenses, utility bills, and kormocari salaries.'}
-            </p>
+                  ? 'Today Verified & Locked'
+                  : `Daily Entry Unlocked (${todayDhaka})`
+                : 'View Mode Only'}
+            </Badge>
           </div>
+          <p className="mt-0.5 text-xs text-[#B8A59D]">
+            {viewerCanEnterDailySettlement
+              ? isTodayLockedByAdmin
+                ? 'Today’s hishab has been audited and locked by Shop Owner.'
+                : `Shop Owner granted temporary Leave Mode access to enter today’s (${todayDhaka}) regular hishab only. Past dates remain locked.`
+              : 'Partner View Mode: inspect monthly folders, daily sales, expenses, utility bills, and kormocari salaries.'}
+          </p>
         </div>
 
         {canEditTodayNow && isViewingCurrentMonth && (
           <GlowButton
             variant={showTodayEntryForm ? 'secondary' : 'primary'}
             size="sm"
-            leftIcon={<Plus className="h-3.5 w-3.5" />}
             onClick={() => {
               setSubTab('sheet');
               setEditingToday(todayExisting);
@@ -194,12 +176,11 @@ export function StaffMoneySettlementPanel({
       <div className="flex flex-wrap gap-1.5 rounded-2xl border border-white/[0.08] bg-[#120C0A]/85 p-1.5">
         {(
           [
-            { key: 'sheet', label: 'Daily Hishab', icon: Banknote },
-            { key: 'employees', label: 'Employ (Kormocari)', icon: Users },
-            { key: 'audit', label: 'Bills & Audit View', icon: BarChart3 },
+            { key: 'sheet', label: 'Daily Hishab' },
+            { key: 'employees', label: 'Employ (Kormocari)' },
+            { key: 'audit', label: 'Bills & Audit View' },
           ] as const
         ).map((tab) => {
-          const Icon = tab.icon;
           const active = subTab === tab.key;
           return (
             <button
@@ -207,13 +188,12 @@ export function StaffMoneySettlementPanel({
               type="button"
               onClick={() => setSubTab(tab.key)}
               className={cn(
-                'inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-all',
+                'inline-flex flex-1 cursor-pointer items-center justify-center rounded-xl px-3 py-2 text-xs font-semibold transition-all',
                 active
                   ? 'bg-gradient-to-r from-[#FF6A1A] to-[#E5231B] text-white'
                   : 'text-[#A8948B] hover:bg-white/[0.05] hover:text-[#FFF7F2]',
               )}
             >
-              <Icon className="h-3.5 w-3.5" />
               <span>{tab.label}</span>
             </button>
           );
@@ -243,8 +223,7 @@ export function StaffMoneySettlementPanel({
 
           {viewerCanEnterDailySettlement && !isViewingCurrentMonth && (
             <GlassCard variant="default" className="flex items-center justify-between gap-3 p-3.5">
-              <div className="flex items-center gap-2 text-xs text-amber-200">
-                <Lock className="h-4 w-4 shrink-0" />
+              <div className="text-xs text-amber-200">
                 <span>
                   Viewing archived month ({monthLedger.monthLabel}) in read-only mode. Switch to{' '}
                   {todayDhaka.slice(0, 7)} to enter today&apos;s hishab.
@@ -280,12 +259,9 @@ export function StaffMoneySettlementPanel({
       {subTab === 'employees' && (
         <GlassCard variant="default" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Wallet className="h-4 w-4 text-[#FFB347]" />
-              <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
-                Shop Employees (Kormocari) · {monthLedger.monthLabel}
-              </h3>
-            </div>
+            <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
+              Shop Employees (Kormocari) · {monthLedger.monthLabel}
+            </h3>
             <Badge variant="neutral">Read-Only View</Badge>
           </div>
 

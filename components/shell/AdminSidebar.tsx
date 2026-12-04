@@ -66,7 +66,6 @@ const ADMIN_NAV_ITEMS: Array<{
     label: 'Money & Audit',
     href: '/admin?section=settlement',
     icon: Wallet,
-    badge: '৳',
   },
   { key: 'schedule', label: 'Schedule', href: '/admin?section=schedule', icon: CalendarRange },
   { key: 'attendance', label: 'Attendance', href: '/admin?section=attendance', icon: ScanFace },

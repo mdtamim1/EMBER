@@ -1,22 +1,6 @@
 'use client';
 
-import {
-  AlertTriangle,
-  BarChart3,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Droplets,
-  Folder,
-  FolderOpen,
-  Home,
-  Lock,
-  Pencil,
-  ShieldCheck,
-  Trash2,
-  TrendingUp,
-  Zap,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Badge, GlassCard } from '@/components/ui';
 import {
   formatBdt,
@@ -80,8 +64,7 @@ export function DailyFormulaCalculatorBar({
             {formatBdt(todaySellBdt)}
           </p>
           {isNegative && (
-            <p className="inline-flex items-center gap-1 text-[10px] text-rose-300">
-              <AlertTriangle className="h-3 w-3" />
+            <p className="text-[10px] font-medium text-rose-300">
               Check Prev Cash or expenses (negative sell)
             </p>
           )}
@@ -140,16 +123,13 @@ export function MonthlyCalendarFoldersGrid({
   return (
     <GlassCard variant="default" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <FolderOpen className="h-4 w-4 text-[#FFB347]" />
-          <div>
-            <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
-              Calendar Monthly Folders ({selectedYear})
-            </h3>
-            <p className="text-[11px] text-[#9B8A82]">
-              Every calendar month opens its own dated spreadsheet, bills, salaries, and audit.
-            </p>
-          </div>
+        <div>
+          <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
+            Calendar Monthly Folders ({selectedYear})
+          </h3>
+          <p className="text-[11px] text-[#9B8A82]">
+            Every calendar month opens its own dated spreadsheet, bills, salaries, and audit.
+          </p>
         </div>
 
         <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0A0706]/70 px-2 py-1">
@@ -195,21 +175,14 @@ export function MonthlyCalendarFoldersGrid({
               )}
             >
               <div className="flex items-center justify-between gap-1">
-                <div className="flex items-center gap-1.5">
-                  {isSelected ? (
-                    <FolderOpen className="h-4 w-4 shrink-0 text-[#FFB347]" />
-                  ) : (
-                    <Folder
-                      className={cn(
-                        'h-4 w-4 shrink-0',
-                        hasData ? 'text-[#FF8A3D]' : 'text-[#7F6E66]',
-                      )}
-                    />
+                <span
+                  className={cn(
+                    'font-display text-xs font-bold',
+                    isSelected ? 'text-[#FFB347]' : hasData ? 'text-[#FFF7F2]' : 'text-[#9B8A82]',
                   )}
-                  <span className="font-display text-xs font-bold text-[#FFF7F2]">
-                    {folder.monthShort}
-                  </span>
-                </div>
+                >
+                  {folder.monthShort}
+                </span>
                 <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-[#D7C7BF]">
                   {folder.daysLogged}d
                 </span>
@@ -317,9 +290,7 @@ export function SettlementDateWiseTable({
                   </div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {day.isAdminVerified ? (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-300">
-                        <ShieldCheck className="h-3 w-3" /> Verified
-                      </span>
+                      <span className="text-[10px] font-medium text-emerald-300">Verified</span>
                     ) : (
                       <span className="text-[10px] text-[#9B8A82]">
                         {day.enteredByRole === 'staff' ? 'Staff Entry' : 'Open'}
@@ -424,14 +395,12 @@ export function SettlementDateWiseTable({
                           disabled={busyDate === day.settlementDate}
                           onClick={() => onEditDay(day)}
                           title="Edit settlement row"
-                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-2 text-[10px] font-medium text-[#FFF7F2] transition hover:border-[#FF6A1A]/50 disabled:opacity-40"
+                          className="inline-flex h-7 cursor-pointer items-center justify-center rounded-lg border border-white/12 bg-white/[0.05] px-2.5 text-[10px] font-medium text-[#FFF7F2] transition hover:border-[#FF6A1A]/50 disabled:opacity-40"
                         >
-                          <Pencil className="h-3 w-3 text-[#FFB347]" />
                           Edit
                         </button>
                       ) : (
-                        <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/[0.06] bg-white/[0.02] px-2 text-[10px] text-[#8E7D75]">
-                          <Lock className="h-3 w-3" />
+                        <span className="inline-flex h-7 items-center justify-center rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 text-[10px] text-[#8E7D75]">
                           Locked
                         </span>
                       )}
@@ -443,13 +412,13 @@ export function SettlementDateWiseTable({
                           onClick={() => onToggleVerifyDay(day)}
                           title={day.isAdminVerified ? 'Unlock verified row' : 'Verify & lock row'}
                           className={cn(
-                            'inline-flex h-7 cursor-pointer items-center justify-center rounded-lg border px-2 text-[10px] font-medium transition disabled:opacity-40',
+                            'inline-flex h-7 cursor-pointer items-center justify-center rounded-lg border px-2.5 text-[10px] font-medium transition disabled:opacity-40',
                             day.isAdminVerified
                               ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
-                              : 'border-white/10 bg-white/[0.04] text-[#D7C7BF] hover:border-emerald-400/40',
+                              : 'border-white/12 bg-white/[0.04] text-[#D7C7BF] hover:border-emerald-400/40',
                           )}
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {day.isAdminVerified ? 'Verified' : 'Verify'}
                         </button>
                       )}
 
@@ -459,9 +428,9 @@ export function SettlementDateWiseTable({
                           disabled={busyDate === day.settlementDate}
                           onClick={() => onDeleteDay(day)}
                           title="Delete row"
-                          className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-rose-300 transition hover:border-rose-400/40 hover:bg-rose-500/15 disabled:opacity-40"
+                          className="inline-flex h-7 cursor-pointer items-center justify-center rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-[10px] font-medium text-rose-300 transition hover:border-rose-400/40 hover:bg-rose-500/15 disabled:opacity-40"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
                         </button>
                       )}
                     </div>
@@ -554,36 +523,29 @@ export function SettlementAuditChartsPanel({ ledger }: { ledger: ComputedSettlem
             : 'border-emerald-400/30 bg-emerald-500/5',
         )}
       >
-        <div className="flex items-start gap-2.5">
-          {auditHealth.hasAnomalies ? (
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
-          ) : (
-            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" />
+        <div>
+          <p className="font-display text-sm font-bold text-[#FFF7F2]">
+            {auditHealth.hasAnomalies
+              ? 'Audit Review Attention Suggested'
+              : 'Cash Chain & Audit Integrity Verified'}
+          </p>
+          <p className="mt-0.5 text-xs text-[#D7C7BF]">
+            {totals.daysLogged} settled day(s) · {auditHealth.verifiedDaysCount} Admin verified ·{' '}
+            {auditHealth.staffEnteredDaysCount} entered by Staff · Opening Carry-In{' '}
+            {formatBdt(ledger.carryInFromPriorMonthBdt)} → Closing{' '}
+            {formatBdt(totals.closingCashInBdt)}
+          </p>
+          {auditHealth.overrideDays.length > 0 && (
+            <p className="mt-1 text-[11px] text-amber-200">
+              Manual opening cash adjustments on: {auditHealth.overrideDays.join(', ')}
+            </p>
           )}
-          <div>
-            <p className="font-display text-sm font-bold text-[#FFF7F2]">
-              {auditHealth.hasAnomalies
-                ? 'Audit Review Attention Suggested'
-                : 'Cash Chain & Audit Integrity Verified'}
+          {totals.negativeSellDaysCount > 0 && (
+            <p className="mt-0.5 text-[11px] text-rose-300">
+              {totals.negativeSellDaysCount} day(s) show negative Today Sell — review previous Cash
+              In or missing entries.
             </p>
-            <p className="mt-0.5 text-xs text-[#D7C7BF]">
-              {totals.daysLogged} settled day(s) · {auditHealth.verifiedDaysCount} Admin verified ·{' '}
-              {auditHealth.staffEnteredDaysCount} entered by Staff · Opening Carry-In{' '}
-              {formatBdt(ledger.carryInFromPriorMonthBdt)} → Closing{' '}
-              {formatBdt(totals.closingCashInBdt)}
-            </p>
-            {auditHealth.overrideDays.length > 0 && (
-              <p className="mt-1 text-[11px] text-amber-200">
-                Manual opening cash adjustments on: {auditHealth.overrideDays.join(', ')}
-              </p>
-            )}
-            {totals.negativeSellDaysCount > 0 && (
-              <p className="mt-0.5 text-[11px] text-rose-300">
-                {totals.negativeSellDaysCount} day(s) show negative Today Sell — review previous
-                Cash In or missing entries.
-              </p>
-            )}
-          </div>
+          )}
         </div>
         <Badge variant={auditHealth.hasAnomalies ? 'waiting' : 'approved'}>
           Margin {totals.operatingMarginPct}%
@@ -593,37 +555,25 @@ export function SettlementAuditChartsPanel({ ledger }: { ledger: ComputedSettlem
       {/* Utility Bills Named Breakdown */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <GlassCard variant="default" className="space-y-1">
-          <div className="flex items-center gap-2 text-xs text-[#9B8A82]">
-            <Zap className="h-3.5 w-3.5 text-[#FFB347]" />
-            <span>Daily Misc Utility</span>
-          </div>
+          <span className="text-xs font-medium text-[#9B8A82]">Daily Misc Utility</span>
           <p className="font-mono text-lg font-bold text-[#FFF7F2]">
             {formatBdt(totals.totalDailyUtilityBdt)}
           </p>
         </GlassCard>
         <GlassCard variant="default" className="space-y-1">
-          <div className="flex items-center gap-2 text-xs text-sky-300">
-            <Droplets className="h-3.5 w-3.5" />
-            <span>Pani Bill (Water)</span>
-          </div>
+          <span className="text-xs font-medium text-sky-300">Pani Bill (Water)</span>
           <p className="font-mono text-lg font-bold text-sky-200">
             {formatBdt(totals.totalWaterBillBdt)}
           </p>
         </GlassCard>
         <GlassCard variant="default" className="space-y-1">
-          <div className="flex items-center gap-2 text-xs text-amber-300">
-            <Zap className="h-3.5 w-3.5" />
-            <span>Current Bill (Electricity)</span>
-          </div>
+          <span className="text-xs font-medium text-amber-300">Current Bill (Electricity)</span>
           <p className="font-mono text-lg font-bold text-amber-200">
             {formatBdt(totals.totalElectricityBillBdt)}
           </p>
         </GlassCard>
         <GlassCard variant="default" className="space-y-1">
-          <div className="flex items-center gap-2 text-xs text-orange-300">
-            <Home className="h-3.5 w-3.5" />
-            <span>Dokan Vara (Rent)</span>
-          </div>
+          <span className="text-xs font-medium text-orange-300">Dokan Vara (Rent)</span>
           <p className="font-mono text-lg font-bold text-orange-200">
             {formatBdt(totals.totalShopRentBdt)}
           </p>
@@ -634,12 +584,9 @@ export function SettlementAuditChartsPanel({ ledger }: { ledger: ComputedSettlem
       <div className="grid gap-4 lg:grid-cols-3">
         <GlassCard variant="default" className="space-y-3 lg:col-span-2">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-[#FFB347]" />
-              <h4 className="font-display text-sm font-bold text-[#FFF7F2]">
-                Daily Sell vs Expenses &amp; Savings
-              </h4>
-            </div>
+            <h4 className="font-display text-sm font-bold text-[#FFF7F2]">
+              Daily Sell vs Expenses &amp; Savings
+            </h4>
             <div className="flex items-center gap-3 text-[10px] text-[#9B8A82]">
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-emerald-400" /> Today Sell
@@ -697,10 +644,7 @@ export function SettlementAuditChartsPanel({ ledger }: { ledger: ComputedSettlem
         </GlassCard>
 
         <GlassCard variant="default" className="space-y-3">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-[#FFB347]" />
-            <h4 className="font-display text-sm font-bold text-[#FFF7F2]">Cash Outflow Split</h4>
-          </div>
+          <h4 className="font-display text-sm font-bold text-[#FFF7F2]">Cash Outflow Split</h4>
 
           <div className="space-y-3">
             {allocationBars.map((bar) => (

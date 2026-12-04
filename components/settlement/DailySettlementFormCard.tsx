@@ -2,17 +2,6 @@
 
 import { useMemo, useState, type FormEvent } from 'react';
 import { formatInTimeZone } from 'date-fns-tz';
-import {
-  Banknote,
-  CheckCircle2,
-  Droplets,
-  Home,
-  Plus,
-  ShieldCheck,
-  UserPlus,
-  X,
-  Zap,
-} from 'lucide-react';
 import { Badge, GlassCard, GlowButton, Input, useToast } from '@/components/ui';
 import {
   calculateTodaySell,
@@ -242,21 +231,16 @@ export function DailySettlementFormCard({
   return (
     <GlassCard variant="ember" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FF6A1A]/20 text-[#FFB347]">
-            <Banknote className="h-5 w-5" />
-          </div>
-          <div>
-            <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
-              {editingDay
-                ? `Editing Hishab (${editingDay.settlementDate})`
-                : 'Daily Money Settlement Entry'}
-            </h3>
-            <p className="text-[11px] text-[#B8A59D]">
-              {formattedDateLabel} · Prev Cash automatically links from previous day&apos;s Cash In
-              (<span className="font-mono text-[#FFB347]">{formatBdt(resolvedPrevCash)}</span>)
-            </p>
-          </div>
+        <div>
+          <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
+            {editingDay
+              ? `Editing Hishab (${editingDay.settlementDate})`
+              : 'Daily Money Settlement Entry'}
+          </h3>
+          <p className="text-[11px] text-[#B8A59D]">
+            {formattedDateLabel} · Prev Cash automatically links from previous day&apos;s Cash In (
+            <span className="font-mono text-[#FFB347]">{formatBdt(resolvedPrevCash)}</span>)
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -269,9 +253,9 @@ export function DailySettlementFormCard({
             <button
               type="button"
               onClick={onClearEditing}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-xs text-[#D7C7BF] hover:text-[#FFF7F2]"
+              className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-white/10 bg-white/[0.04] px-3 text-xs font-medium text-[#D7C7BF] hover:border-white/25 hover:text-[#FFF7F2]"
             >
-              <X className="h-3.5 w-3.5" /> Cancel Edit
+              Cancel Edit
             </button>
           )}
         </div>
@@ -351,7 +335,6 @@ export function DailySettlementFormCard({
               step="0.01"
               inputMode="decimal"
               placeholder="0"
-              leftIcon={<Zap className="h-3.5 w-3.5 text-[#FFB347]" />}
               value={dailyUtility}
               onChange={(e) => setDailyUtility(e.target.value)}
             />
@@ -362,7 +345,6 @@ export function DailySettlementFormCard({
               step="0.01"
               inputMode="decimal"
               placeholder="0"
-              leftIcon={<Droplets className="h-3.5 w-3.5 text-sky-300" />}
               value={waterBill}
               onChange={(e) => setWaterBill(e.target.value)}
             />
@@ -373,7 +355,6 @@ export function DailySettlementFormCard({
               step="0.01"
               inputMode="decimal"
               placeholder="0"
-              leftIcon={<Zap className="h-3.5 w-3.5 text-amber-300" />}
               value={electricityBill}
               onChange={(e) => setElectricityBill(e.target.value)}
             />
@@ -384,7 +365,6 @@ export function DailySettlementFormCard({
               step="0.01"
               inputMode="decimal"
               placeholder="0"
-              leftIcon={<Home className="h-3.5 w-3.5 text-orange-300" />}
               value={shopRent}
               onChange={(e) => setShopRent(e.target.value)}
             />
@@ -441,7 +421,6 @@ export function DailySettlementFormCard({
               step="0.01"
               inputMode="decimal"
               placeholder="e.g. 1000"
-              leftIcon={<UserPlus className="h-3.5 w-3.5 text-[#FFB347]" />}
               value={payoutAmount}
               onChange={(e) => setPayoutAmount(e.target.value)}
               disabled={!payoutEmployeeId}
@@ -534,22 +513,15 @@ export function DailySettlementFormCard({
                 onChange={(e) => setMarkVerified(e.target.checked)}
                 className="h-4 w-4 accent-[#FF6A1A]"
               />
-              <ShieldCheck className="h-4 w-4 text-emerald-300" />
               <span>Verify &amp; lock row after saving (prevents Staff edits)</span>
             </label>
           ) : (
-            <div className="inline-flex items-center gap-1.5 text-xs text-emerald-300">
-              <CheckCircle2 className="h-4 w-4" />
+            <div className="text-xs font-medium text-emerald-300">
               <span>Saving Today ({todayDhaka}) only · Prior dates stay locked</span>
             </div>
           )}
 
-          <GlowButton
-            type="submit"
-            variant="primary"
-            loading={saving}
-            leftIcon={<Plus className="h-4 w-4" />}
-          >
+          <GlowButton type="submit" variant="primary" loading={saving}>
             {matchedExisting ? 'Update Daily Hishab' : 'Save Daily Hishab'}
           </GlowButton>
         </div>
