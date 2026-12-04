@@ -1,11 +1,17 @@
 package com.ember.attendance;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
@@ -27,14 +33,25 @@ public class MainActivity extends BridgeActivity {
     private static final int REQUEST_EMBER_PERMISSIONS = 1001;
     private static final String PREFS_NAME = "ember_app_prefs";
     private static final String KEY_INITIAL_PERMS_ASKED = "initial_permissions_asked_v1";
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(EmberLocationSecurityPlugin.class);
+        registerPlugin(EmberOfflinePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         configureWebViewForCamera();
         requestInitialPermissions();
+        registerNetworkRestoreMonitor();
+    }
+
+    @Override
+    public void onDestroy() {
+        unregisterNetworkRestoreMonitor();
+        super.onDestroy();
     }
 
     @Override
@@ -193,5 +210,62 @@ public class MainActivity extends BridgeActivity {
         }
 
         return false;
+    }
+
+    private void registerNetworkRestoreMonitor() {
+        try {
+            connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (connectivityManager == null) {
+                return;
+            }
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    scheduleOnlineSyncRedirect();
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    if (
+                        caps != null
+                        && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    ) {
+                        scheduleOnlineSyncRedirect();
+                    }
+                }
+            };
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+        } catch (Throwable ignored) {
+            // Optional auto-reconnect convenience
+        }
+    }
+
+    private void unregisterNetworkRestoreMonitor() {
+        mainHandler.removeCallbacksAndMessages(null);
+        if (connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Throwable ignored) {
+                // Ignore if already unregistered
+            }
+            networkCallback = null;
+        }
+    }
+
+    private void scheduleOnlineSyncRedirect() {
+        mainHandler.removeCallbacksAndMessages(null);
+        mainHandler.postDelayed(() -> {
+            if (this.bridge == null || this.bridge.getWebView() == null) {
+                return;
+            }
+            WebView webView = this.bridge.getWebView();
+            String currentUrl = webView.getUrl();
+            if (currentUrl != null && currentUrl.startsWith("https://localhost")) {
+                webView.evaluateJavascript(
+                    "if (!window.__emberCaptureBusy) { window.location.replace('https://ember-cyan-one.vercel.app/staff'); }",
+                    null
+                );
+            }
+        }, 1200L);
     }
 }

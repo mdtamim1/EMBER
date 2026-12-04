@@ -26,7 +26,10 @@ import {
 } from '@/components/shifts/HandoverStatusCards';
 import { useLiveNowMs } from '@/components/shifts/shift-ui-helpers';
 import { StaffShell, type StaffNavKey } from '@/components/shell';
-import { EMBER_NATIVE_BACK_EVENT } from '@/components/shell/CapacitorBridge';
+import {
+  EMBER_APP_RESUMED_EVENT,
+  EMBER_NATIVE_BACK_EVENT,
+} from '@/components/shell/CapacitorBridge';
 import { FlameOrb, PageTransition, TiltCard } from '@/components/three';
 import {
   AnimatedCounter,
@@ -42,6 +45,8 @@ import { buildMonthlyAccountingReport } from '@/features/reports';
 import { deliverImmediateNativeNotification, syncShiftLocalReminders } from '@/lib/capacitor';
 import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
 import type { ShopGeofenceConfig } from '@/lib/geofence';
+import { getPendingOfflineQueue, refreshOfflineBootstrapContext } from '@/lib/offline-queue';
+import { syncPendingOfflineCheckIns } from '@/lib/offline-sync';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
 import { formatMinutesAsDuration, getInitials } from '@/lib/utils';
 import type { ShiftCode, UserRole } from '@/types';
@@ -203,6 +208,8 @@ export function StaffPortalClient({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [coverModalOpen, setCoverModalOpen] = useState(false);
   const [coverModalScheduleId, setCoverModalScheduleId] = useState<string | null>(null);
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
+  const [syncingOffline, setSyncingOffline] = useState(false);
   const seenNotifIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
@@ -230,6 +237,65 @@ export function StaffPortalClient({
   useEffect(() => {
     void syncShiftLocalReminders(schedule, userId);
   }, [schedule, userId]);
+
+  useEffect(() => {
+    let active = true;
+
+    const runBootstrapAndSync = async () => {
+      try {
+        const { items } = await getPendingOfflineQueue(userId);
+        if (active) setPendingOfflineCount(items.length);
+
+        if (navigator.onLine) {
+          await refreshOfflineBootstrapContext();
+          if (items.length > 0) {
+            if (active) setSyncingOffline(true);
+            const outcome = await syncPendingOfflineCheckIns(userId);
+            if (!active) return;
+            setPendingOfflineCount(outcome.remainingCount);
+            if (outcome.syncedCount > 0) {
+              const firstSynced = outcome.syncedCheckIns[0];
+              const clockLabel = firstSynced
+                ? formatInTimeZone(new Date(firstSynced.checkInTime), SHOP_TIMEZONE, 'HH:mm')
+                : '';
+              pushToast({
+                title: 'Offline Check-In Uploaded',
+                description: clockLabel
+                  ? `Attendance & duty time recorded from ${clockLabel} BDT.`
+                  : 'Queued attendance uploaded cleanly.',
+                variant: 'success',
+                durationMs: 4500,
+              });
+              router.refresh();
+            }
+            if (outcome.errors.length > 0) {
+              pushToast({
+                title: 'Offline Check-In Notice',
+                description: outcome.errors[0],
+                variant: 'warning',
+                durationMs: 5000,
+              });
+            }
+          }
+        }
+      } finally {
+        if (active) setSyncingOffline(false);
+      }
+    };
+
+    void runBootstrapAndSync();
+
+    const handleTrigger = () => {
+      void runBootstrapAndSync();
+    };
+    window.addEventListener('online', handleTrigger);
+    window.addEventListener(EMBER_APP_RESUMED_EVENT, handleTrigger);
+    return () => {
+      active = false;
+      window.removeEventListener('online', handleTrigger);
+      window.removeEventListener(EMBER_APP_RESUMED_EVENT, handleTrigger);
+    };
+  }, [pushToast, router, userId]);
 
   useEffect(() => {
     if (seenNotifIdsRef.current === null) {
@@ -363,6 +429,7 @@ export function StaffPortalClient({
     <>
       <FaceCheckInScanner
         open={scannerOpen}
+        staffId={userId}
         hasBiometricConsent={Boolean(biometricConsentAt)}
         geofence={shopGeofence}
         onConsentGranted={() => router.refresh()}
@@ -425,6 +492,55 @@ export function StaffPortalClient({
                     <code className="text-[#FFE099]">.env.local</code>) so check-ins and shifts save
                     to PostgreSQL.
                   </p>
+                </GlassCard>
+              )}
+
+              {pendingOfflineCount > 0 && (
+                <GlassCard variant="default" className="border-amber-400/35 bg-amber-500/10 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-amber-100">
+                      <p className="font-semibold text-[#FFB347]">
+                        {syncingOffline
+                          ? 'Uploading offline check-in...'
+                          : `${pendingOfflineCount} offline check-in saved on phone`}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#D7C7BF]">
+                        Your exact selfie capture time is locked and will sync automatically when
+                        internet is active.
+                      </p>
+                    </div>
+                    <GlowButton
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={syncingOffline}
+                      onClick={async () => {
+                        setSyncingOffline(true);
+                        try {
+                          const outcome = await syncPendingOfflineCheckIns(userId);
+                          setPendingOfflineCount(outcome.remainingCount);
+                          if (outcome.syncedCount > 0) {
+                            pushToast({
+                              title: 'Offline Check-In Uploaded',
+                              description: 'Duty timer synced from your exact capture time.',
+                              variant: 'success',
+                            });
+                            router.refresh();
+                          } else if (outcome.errors.length > 0) {
+                            pushToast({
+                              title: 'Sync Notice',
+                              description: outcome.errors[0],
+                              variant: 'warning',
+                            });
+                          }
+                        } finally {
+                          setSyncingOffline(false);
+                        }
+                      }}
+                    >
+                      Sync Now
+                    </GlowButton>
+                  </div>
                 </GlassCard>
               )}
 

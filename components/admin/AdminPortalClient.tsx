@@ -128,6 +128,38 @@ function AttendanceLocationProof({
   );
 }
 
+function OfflineSyncProofBadge({
+  isOfflineSync,
+  timeVerified,
+  capturedAt,
+  syncedAt,
+}: {
+  isOfflineSync: boolean;
+  timeVerified: boolean;
+  capturedAt: string | null;
+  syncedAt: string | null;
+}) {
+  if (!isOfflineSync) return null;
+
+  const capturedLabel = capturedAt
+    ? formatInTimeZone(new Date(capturedAt), SHOP_TIMEZONE, 'HH:mm')
+    : '??';
+  const syncedLabel = syncedAt
+    ? formatInTimeZone(new Date(syncedAt), SHOP_TIMEZONE, 'HH:mm')
+    : '??';
+
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      <Badge variant={timeVerified ? 'waiting' : 'rejected'}>
+        {timeVerified ? 'Offline Synced' : 'Clock Mismatch · Verify'}
+      </Badge>
+      <span className="font-mono text-[10px] text-[#D7C7BF]">
+        Captured {capturedLabel} → Synced {syncedLabel}
+      </span>
+    </div>
+  );
+}
+
 interface AdminPortalClientProps {
   adminName: string;
   todayDhaka: string;
@@ -611,6 +643,12 @@ export function AdminPortalClient({
                             accuracyMeters={att.checkin_accuracy_meters}
                             compact
                           />
+                          <OfflineSyncProofBadge
+                            isOfflineSync={att.is_offline_sync}
+                            timeVerified={att.offline_time_verified}
+                            capturedAt={att.offline_captured_at ?? att.check_in_time}
+                            syncedAt={att.offline_synced_at}
+                          />
                         </div>
                       </div>
                     );
@@ -919,6 +957,12 @@ export function AdminPortalClient({
                                 longitude={att.checkin_longitude}
                                 distanceMeters={att.checkin_distance_meters}
                                 accuracyMeters={att.checkin_accuracy_meters}
+                              />
+                              <OfflineSyncProofBadge
+                                isOfflineSync={att.is_offline_sync}
+                                timeVerified={att.offline_time_verified}
+                                capturedAt={att.offline_captured_at ?? att.check_in_time}
+                                syncedAt={att.offline_synced_at}
                               />
                             </div>
                           </div>

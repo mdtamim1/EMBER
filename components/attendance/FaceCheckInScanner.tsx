@@ -29,6 +29,7 @@ import {
   type LocationErrorInfo,
 } from '@/lib/geolocation';
 import { triggerHaptic } from '@/lib/haptics';
+import { enqueueOfflineCheckIn, getLocalOfflineContext } from '@/lib/offline-queue';
 import {
   captureVideoFrameAsJpeg,
   LivenessTracker,
@@ -47,11 +48,18 @@ type ScannerPhase =
   | 'scanning'
   | 'submitting'
   | 'success'
+  | 'queued_offline'
   | 'failed'
   | 'manual_submitted'
   | 'outside_geofence'
   | 'location_error'
   | 'camera_error';
+
+interface QueuedOfflineResult {
+  capturedAtIso: string;
+  distanceMeters: number | null;
+  queueCount: number;
+}
 
 interface CheckInSuccessResult {
   attendanceId: string;
@@ -75,6 +83,7 @@ interface CheckInFailureResult {
 
 interface FaceCheckInScannerProps {
   open: boolean;
+  staffId?: string;
   hasBiometricConsent?: boolean;
   geofence?: ShopGeofenceConfig;
   onConsentGranted?: () => void;
@@ -84,6 +93,7 @@ interface FaceCheckInScannerProps {
 
 export function FaceCheckInScanner({
   open,
+  staffId,
   hasBiometricConsent = true,
   geofence,
   onConsentGranted,
@@ -118,6 +128,7 @@ export function FaceCheckInScanner({
     shopLabel: string;
   } | null>(null);
   const [successResult, setSuccessResult] = useState<CheckInSuccessResult | null>(null);
+  const [queuedOfflineResult, setQueuedOfflineResult] = useState<QueuedOfflineResult | null>(null);
   const [failureResult, setFailureResult] = useState<CheckInFailureResult | null>(null);
   const [manualNote, setManualNote] = useState('');
   const [manualPhotoUrl, setManualPhotoUrl] = useState<string | null>(null);
@@ -183,20 +194,65 @@ export function FaceCheckInScanner({
         const captureNonce =
           typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
             ? crypto.randomUUID()
-            : undefined;
+            : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
         const capturedAtMs = Date.now();
-        const res = await fetch('/api/attendance/check-in', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            embedding,
-            photoDataUrl,
-            livenessProof,
-            ...(captureNonce ? { captureNonce } : {}),
+        const queueOfflineFallback = async () => {
+          const resolvedStaffId = staffId ?? getLocalOfflineContext()?.staffId;
+          if (!resolvedStaffId) {
+            throw new Error('Internet required for your first sign-in scan.');
+          }
+          const qRes = await enqueueOfflineCheckIn({
+            queueId: captureNonce,
+            staffId: resolvedStaffId,
+            captureNonce,
             capturedAtMs,
-            ...(activeLocation ? { location: activeLocation } : {}),
-          }),
-        });
+            photoDataUrl,
+            embedding,
+            livenessProof,
+            location: activeLocation ?? null,
+            mode: 'live_fallback',
+          });
+          triggerHaptic('celebrate');
+          const dist = geofence?.geofenceEnabled
+            ? (evaluateShopGeofence(geofence, activeLocation, capturedAtMs).distanceMeters ?? null)
+            : null;
+          setQueuedOfflineResult({
+            capturedAtIso: new Date(capturedAtMs).toISOString(),
+            distanceMeters: dist,
+            queueCount: qRes.queueCount,
+          });
+          setPhase('queued_offline');
+          onSuccessComplete();
+        };
+
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          await queueOfflineFallback();
+          return;
+        }
+
+        let res: Response;
+        try {
+          res = await fetch('/api/attendance/check-in', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              embedding,
+              photoDataUrl,
+              livenessProof,
+              captureNonce,
+              capturedAtMs,
+              ...(activeLocation ? { location: activeLocation } : {}),
+            }),
+          });
+        } catch {
+          await queueOfflineFallback();
+          return;
+        }
+
+        if (res.status >= 502 && res.status <= 504) {
+          await queueOfflineFallback();
+          return;
+        }
 
         const payload = await res.json();
 
@@ -257,7 +313,7 @@ export function FaceCheckInScanner({
         submittingRef.current = false;
       }
     },
-    [geofence, onSuccessComplete, teardownCamera],
+    [geofence, onSuccessComplete, staffId, teardownCamera],
   );
 
   const startScannerSession = useCallback(async () => {
@@ -275,6 +331,7 @@ export function FaceCheckInScanner({
     setGeofenceVerified(false);
     setGeofenceStatusText(null);
     setSuccessResult(null);
+    setQueuedOfflineResult(null);
     setFailureResult(null);
     setFaceDetected(false);
     setBlinkOk(false);
@@ -649,6 +706,56 @@ export function FaceCheckInScanner({
                     onClose();
                   }}
                 >
+                  Back to Staff Portal
+                </GlowButton>
+              </div>
+            </GlassCard>
+          </div>
+        )}
+
+        {phase === 'queued_offline' && queuedOfflineResult && (
+          <div className="relative w-full max-w-md">
+            <GlassCard variant="ember" animatedBorder className="relative space-y-4 text-center">
+              <div className="relative z-10 flex flex-col items-center gap-3">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#FFB347]/45 bg-[#FF6A1A]/18 text-[#FFB347]">
+                  <CheckCircle2 className="h-8 w-8" />
+                </div>
+
+                <div>
+                  <Badge variant="waiting" pulse>
+                    Saved Offline · Waiting for Internet ({queuedOfflineResult.queueCount} queued)
+                  </Badge>
+                  <h2 className="mt-2 font-display text-2xl font-bold text-[#FFF7F2]">
+                    Check-In Locked Offline
+                  </h2>
+                  <p className="mt-1 text-xs text-[#D7C7BF]">
+                    Your selfie and exact shop time are saved safely. EMBER will upload them
+                    automatically as soon as mobile data or Wi-Fi connects.
+                  </p>
+                </div>
+
+                <div className="grid w-full grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-[#0A0706]/60 p-3.5 text-left">
+                  <div>
+                    <p className="text-[11px] text-[#9B8A82]">Captured Time (Dhaka)</p>
+                    <p className="font-mono text-base font-bold text-[#FFB347]">
+                      {formatInTimeZone(
+                        new Date(queuedOfflineResult.capturedAtIso),
+                        SHOP_TIMEZONE,
+                        'HH:mm:ss',
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-[#9B8A82]">Shop GPS Distance</p>
+                    <p className="font-mono text-base font-bold text-emerald-300">
+                      {queuedOfflineResult.distanceMeters !== null
+                        ? `${Math.round(queuedOfflineResult.distanceMeters)}m`
+                        : 'Verified'}
+                    </p>
+                  </div>
+                </div>
+
+                <GlowButton variant="primary" size="lg" fullWidth onClick={onClose}>
                   Back to Staff Portal
                 </GlowButton>
               </div>

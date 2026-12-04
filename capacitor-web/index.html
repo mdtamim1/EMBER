@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
-    <title>EMBER</title>
+    <title>EMBER · Offline Check-In</title>
     <style>
       :root {
         color-scheme: dark;
@@ -32,50 +32,101 @@
           sans-serif;
       }
       body {
-        display: grid;
-        place-items: center;
-        padding: 24px;
-        text-align: center;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
       }
       .card {
         width: 100%;
-        max-width: 340px;
+        max-width: 390px;
         border: 1px solid rgba(255, 106, 26, 0.28);
-        background: rgba(20, 14, 11, 0.92);
-        border-radius: 24px;
-        padding: 28px 22px;
-        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.7);
+        background: rgba(20, 14, 11, 0.94);
+        border-radius: 26px;
+        padding: 24px 20px;
+        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72);
+        text-align: center;
       }
       .orb {
-        width: 56px;
-        height: 56px;
-        margin: 0 auto 14px;
+        width: 52px;
+        height: 52px;
+        margin: 0 auto 12px;
         border-radius: 999px;
         background: radial-gradient(circle at 35% 30%, #ffb347, #ff6a1a 55%, #8a190c);
         box-shadow: 0 0 28px rgba(255, 106, 26, 0.45);
       }
-      .badge {
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 11px;
+        border-radius: 999px;
         font-size: 11px;
         font-weight: 700;
-        letter-spacing: 0.2em;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
+        border: 1px solid rgba(255, 179, 71, 0.35);
+        background: rgba(255, 179, 71, 0.12);
         color: #ffb347;
         margin-bottom: 10px;
       }
+      .pill.ok {
+        border-color: rgba(52, 211, 153, 0.4);
+        background: rgba(52, 211, 153, 0.12);
+        color: #6ee7b7;
+      }
+      .pill.err {
+        border-color: rgba(248, 113, 113, 0.45);
+        background: rgba(248, 113, 113, 0.12);
+        color: #fca5a5;
+      }
       h1 {
-        margin: 0 0 8px;
+        margin: 0 0 6px;
         font-size: 20px;
         font-weight: 700;
       }
       p {
-        margin: 0 0 22px;
-        color: #a8948b;
-        font-size: 14px;
-        line-height: 1.5;
+        margin: 0 0 16px;
+        color: #b4a299;
+        font-size: 13px;
+        line-height: 1.48;
       }
-      button {
+      .ring-wrap {
+        position: relative;
+        width: 240px;
+        height: 240px;
+        margin: 10px auto 14px;
+        border-radius: 999px;
+        padding: 4px;
+        background: linear-gradient(135deg, #ffb347, #ff6a1a, #e5231b);
+        box-shadow: 0 0 34px rgba(255, 106, 26, 0.38);
+        overflow: hidden;
+      }
+      video {
         width: 100%;
-        padding: 13px 20px;
+        height: 100%;
+        border-radius: 999px;
+        object-fit: cover;
+        transform: scaleX(-1);
+        background: #0a0706;
+      }
+      .countdown-chip {
+        position: absolute;
+        bottom: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(10, 7, 6, 0.84);
+        border: 1px solid rgba(255, 179, 71, 0.5);
+        color: #ffb347;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .btn {
+        width: 100%;
+        padding: 13px 18px;
         border: 0;
         border-radius: 14px;
         background: linear-gradient(135deg, #ffb347, #ff6a1a, #e5231b);
@@ -84,22 +135,411 @@
         font-weight: 700;
         cursor: pointer;
       }
-      button:active {
+      .btn:active {
         transform: scale(0.98);
+      }
+      .btn.secondary {
+        margin-top: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        color: #fff7f2;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        font-weight: 600;
+      }
+      .queue-box {
+        margin: 12px 0 16px;
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(10, 7, 6, 0.65);
+        padding: 12px;
+        text-align: left;
+        font-size: 12px;
+        color: #d7c7bf;
+      }
+      .hidden {
+        display: none !important;
       }
     </style>
   </head>
   <body>
     <main class="card">
       <div class="orb" aria-hidden="true"></div>
-      <div class="badge">EMBER Attendance</div>
-      <h1>Waiting for Network</h1>
-      <p>
-        Mobile data or Wi-Fi is currently unavailable. Reconnect your phone to continue your shift.
-      </p>
-      <button type="button" onclick="window.location.replace('https://ember-cyan-one.vercel.app/staff')">
-        Try Again
-      </button>
+      <div id="modeBadge" class="pill">EMBER · 0 MB Offline Mode</div>
+      <h1 id="heading">Offline Shift Check-In</h1>
+      <p id="subtext">Checking saved staff pass...</p>
+
+      <div id="queueBox" class="queue-box hidden"></div>
+
+      <div id="cameraStage" class="hidden">
+        <div id="gpsPill" class="pill">Checking Shop GPS...</div>
+        <div class="ring-wrap">
+          <video id="camVideo" autoplay playsinline muted></video>
+          <div id="countdownChip" class="countdown-chip">Hold steady...</div>
+        </div>
+        <button id="captureNowBtn" type="button" class="btn">Capture Selfie Now</button>
+        <button id="cancelCamBtn" type="button" class="btn secondary">Cancel</button>
+      </div>
+
+      <div id="homeActions">
+        <button id="startOfflineBtn" type="button" class="btn hidden">
+          Take Selfie &amp; Check In (Offline)
+        </button>
+        <button
+          id="retryOnlineBtn"
+          type="button"
+          class="btn secondary"
+          onclick="window.location.replace('https://ember-cyan-one.vercel.app/staff')"
+        >
+          Reconnect &amp; Sync Online
+        </button>
+      </div>
     </main>
+
+    <script>
+      (function () {
+        var ONLINE_URL = 'https://ember-cyan-one.vercel.app/staff';
+        var EARTH_RADIUS = 6371000;
+        var activeStream = null;
+        var autoTimer = null;
+        var cachedContext = null;
+        var verifiedLocation = null;
+
+        var headingEl = document.getElementById('heading');
+        var subtextEl = document.getElementById('subtext');
+        var modeBadgeEl = document.getElementById('modeBadge');
+        var queueBoxEl = document.getElementById('queueBox');
+        var homeActionsEl = document.getElementById('homeActions');
+        var startOfflineBtn = document.getElementById('startOfflineBtn');
+        var cameraStageEl = document.getElementById('cameraStage');
+        var gpsPillEl = document.getElementById('gpsPill');
+        var camVideoEl = document.getElementById('camVideo');
+        var countdownChipEl = document.getElementById('countdownChip');
+        var captureNowBtn = document.getElementById('captureNowBtn');
+        var cancelCamBtn = document.getElementById('cancelCamBtn');
+
+        function getPlugins() {
+          return (window.Capacitor && window.Capacitor.Plugins) || {};
+        }
+
+        function dhakaClock(ms) {
+          try {
+            return new Intl.DateTimeFormat('en-GB', {
+              timeZone: 'Asia/Dhaka',
+              day: '2-digit',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true,
+            }).format(new Date(ms));
+          } catch (e) {
+            return new Date(ms).toLocaleTimeString();
+          }
+        }
+
+        function haversineMeters(lat1, lng1, lat2, lng2) {
+          var toRad = function (d) {
+            return (d * Math.PI) / 180;
+          };
+          var dLat = toRad(lat2 - lat1);
+          var dLng = toRad(lng2 - lng1);
+          var a =
+            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(lat1)) *
+              Math.cos(toRad(lat2)) *
+              Math.sin(dLng / 2) *
+              Math.sin(dLng / 2);
+          return Math.round(EARTH_RADIUS * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))));
+        }
+
+        function stopCamera() {
+          window.__emberCaptureBusy = false;
+          if (autoTimer) {
+            clearInterval(autoTimer);
+            autoTimer = null;
+          }
+          if (activeStream) {
+            activeStream.getTracks().forEach(function (t) {
+              t.stop();
+            });
+            activeStream = null;
+          }
+          camVideoEl.srcObject = null;
+        }
+
+        function makeUuid() {
+          if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+          return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+            var r = (Math.random() * 16) | 0;
+            return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+          });
+        }
+
+        async function verifyOfflineGps(geofence) {
+          var plugins = getPlugins();
+          if (!plugins.Geolocation) {
+            throw new Error('Device GPS service unavailable.');
+          }
+          var perms = await plugins.Geolocation.checkPermissions();
+          if (perms.location !== 'granted' && perms.coarseLocation !== 'granted') {
+            perms = await plugins.Geolocation.requestPermissions();
+          }
+          if (perms.location !== 'granted' && perms.coarseLocation !== 'granted') {
+            throw new Error('Location permission is required inside the shop.');
+          }
+
+          var pos = await plugins.Geolocation.getCurrentPosition({
+            enableHighAccuracy: perms.location === 'granted',
+            timeout: 12000,
+            maximumAge: 15000,
+          });
+
+          if (plugins.EmberLocationSecurity) {
+            var sec = await plugins.EmberLocationSecurity.checkMockLocation();
+            if (sec && sec.isMock) {
+              throw new Error('Fake GPS / Mock Location blocked. Turn off spoofing apps.');
+            }
+          }
+
+          var loc = {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined,
+            capturedAtMs: Date.now(),
+            isMock: false,
+          };
+
+          if (geofence && geofence.geofenceEnabled) {
+            if (geofence.shopLatitude === null || geofence.shopLongitude === null) {
+              throw new Error('Shop map location is not pinned yet.');
+            }
+            var maxAcc = geofence.shopRadiusMeters <= 60 ? 150 : Math.max(geofence.shopRadiusMeters * 4, 250);
+            if (loc.accuracyMeters && loc.accuracyMeters > maxAcc) {
+              throw new Error('GPS signal too weak (±' + Math.round(loc.accuracyMeters) + 'm). Enable GPS & step near entrance.');
+            }
+            var dist = haversineMeters(
+              loc.latitude,
+              loc.longitude,
+              geofence.shopLatitude,
+              geofence.shopLongitude,
+            );
+            if (dist > geofence.shopRadiusMeters) {
+              throw new Error(
+                'You are ' +
+                  dist +
+                  'm away from ' +
+                  (geofence.shopLocationLabel || 'shop') +
+                  ' (Max ' +
+                  geofence.shopRadiusMeters +
+                  'm).',
+              );
+            }
+            gpsPillEl.className = 'pill ok';
+            gpsPillEl.textContent = 'Shop Verified · ' + dist + 'm';
+          } else {
+            gpsPillEl.className = 'pill ok';
+            gpsPillEl.textContent = 'GPS Ready (No Spoof)';
+          }
+
+          return loc;
+        }
+
+        async function captureAndSave() {
+          if (!cachedContext || !camVideoEl.videoWidth) return;
+          var plugins = getPlugins();
+          if (!plugins.EmberOffline) return;
+
+          if (autoTimer) {
+            clearInterval(autoTimer);
+            autoTimer = null;
+          }
+          captureNowBtn.disabled = true;
+          countdownChipEl.textContent = 'Saving offline...';
+
+          try {
+            var loc = verifiedLocation || (await verifyOfflineGps(cachedContext.shopGeofence));
+            var w = Math.min(480, camVideoEl.videoWidth || 480);
+            var h = Math.round(((camVideoEl.videoHeight || 480) / (camVideoEl.videoWidth || 480)) * w);
+            var canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            var ctx2d = canvas.getContext('2d');
+            ctx2d.drawImage(camVideoEl, 0, 0, w, h);
+            var photoDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+
+            var nowMs = Date.now();
+            var item = {
+              queueId: makeUuid(),
+              staffId: cachedContext.staffId,
+              captureNonce: makeUuid(),
+              capturedAtMs: nowMs,
+              photoDataUrl: photoDataUrl,
+              location: loc,
+              mode: 'capacitor_offline',
+            };
+
+            await plugins.EmberOffline.enqueueCheckIn({ payloadJson: JSON.stringify(item) });
+            stopCamera();
+            cameraStageEl.classList.add('hidden');
+            homeActionsEl.classList.remove('hidden');
+            modeBadgeEl.className = 'pill ok';
+            modeBadgeEl.textContent = 'Saved Offline · Auto-Sync Armed';
+            headingEl.textContent = 'Selfie Saved Offline!';
+            subtextEl.textContent =
+              'Check-in saved at ' +
+              dhakaClock(nowMs) +
+              '. It will upload automatically as soon as internet connects.';
+            await renderPendingQueue();
+            if (navigator.onLine) {
+              window.location.replace(ONLINE_URL);
+            }
+          } catch (err) {
+            stopCamera();
+            cameraStageEl.classList.add('hidden');
+            homeActionsEl.classList.remove('hidden');
+            modeBadgeEl.className = 'pill err';
+            modeBadgeEl.textContent = 'Offline Check-In Blocked';
+            headingEl.textContent = 'Unable to Save Offline';
+            subtextEl.textContent = err && err.message ? err.message : 'Check GPS inside the shop and try again.';
+          } finally {
+            captureNowBtn.disabled = false;
+          }
+        }
+
+        async function startOfflineCameraFlow() {
+          if (!cachedContext) return;
+          window.__emberCaptureBusy = true;
+          verifiedLocation = null;
+          homeActionsEl.classList.add('hidden');
+          cameraStageEl.classList.remove('hidden');
+          gpsPillEl.className = 'pill';
+          gpsPillEl.textContent = 'Verifying Shop GPS...';
+          headingEl.textContent = 'Align Face & Hold Steady';
+          subtextEl.textContent = 'Capturing selfie & locking exact check-in time.';
+
+          var gpsPromise = verifyOfflineGps(cachedContext.shopGeofence)
+            .then(function (loc) {
+              verifiedLocation = loc;
+              return loc;
+            })
+            .catch(function (err) {
+              stopCamera();
+              cameraStageEl.classList.add('hidden');
+              homeActionsEl.classList.remove('hidden');
+              modeBadgeEl.className = 'pill err';
+              modeBadgeEl.textContent = 'Shop Location Required';
+              headingEl.textContent = 'Outside Shop or GPS Off';
+              subtextEl.textContent = err && err.message ? err.message : 'Enable GPS inside the shop and retry.';
+              throw err;
+            });
+
+          try {
+            activeStream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 640 } },
+              audio: false,
+            });
+            if (!window.__emberCaptureBusy) {
+              stopCamera();
+              return;
+            }
+            camVideoEl.srcObject = activeStream;
+            await camVideoEl.play();
+
+            var secondsLeft = 3;
+            countdownChipEl.textContent = 'Auto selfie in ' + secondsLeft + 's...';
+            autoTimer = setInterval(function () {
+              secondsLeft -= 1;
+              if (secondsLeft <= 0) {
+                clearInterval(autoTimer);
+                autoTimer = null;
+                gpsPromise.then(captureAndSave).catch(function () {});
+              } else {
+                countdownChipEl.textContent = 'Auto selfie in ' + secondsLeft + 's...';
+              }
+            }, 900);
+          } catch (camErr) {
+            stopCamera();
+            cameraStageEl.classList.add('hidden');
+            homeActionsEl.classList.remove('hidden');
+            modeBadgeEl.className = 'pill err';
+            modeBadgeEl.textContent = 'Camera Blocked';
+            headingEl.textContent = 'Camera Access Required';
+            subtextEl.textContent = 'Allow front camera permission in Android settings for EMBER.';
+          }
+        }
+
+        async function renderPendingQueue() {
+          var plugins = getPlugins();
+          if (!plugins.EmberOffline) return;
+          try {
+            var qRes = await plugins.EmberOffline.getPendingQueue();
+            var items = JSON.parse(qRes.itemsJson || '[]');
+            if (Array.isArray(items) && items.length > 0) {
+              queueBoxEl.classList.remove('hidden');
+              var latest = items[items.length - 1];
+              queueBoxEl.innerHTML =
+                '<strong>' +
+                items.length +
+                ' Queued Check-In Waiting for Internet</strong><br/>Latest capture: ' +
+                dhakaClock(latest.capturedAtMs) +
+                ' BDT · Will sync automatically once connected.';
+            } else {
+              queueBoxEl.classList.add('hidden');
+            }
+          } catch (e) {}
+        }
+
+        async function initOfflineShell() {
+          var plugins = getPlugins();
+          if (plugins.EmberOffline) {
+            try {
+              var ctxRes = await plugins.EmberOffline.getOfflineContext();
+              if (ctxRes && ctxRes.exists && ctxRes.contextJson) {
+                cachedContext = JSON.parse(ctxRes.contextJson);
+              }
+            } catch (e) {}
+          }
+
+          await renderPendingQueue();
+
+          if (!cachedContext || !cachedContext.staffId) {
+            headingEl.textContent = 'Waiting for Internet';
+            subtextEl.textContent =
+              'Connect to mobile data or Wi-Fi once to activate your staff pass for offline check-in.';
+            return;
+          }
+
+          if (cachedContext.shopOpen === false) {
+            headingEl.textContent = 'Shop Closed (Friday)';
+            subtextEl.textContent = 'Friday is closed in Asia/Dhaka. Check-in resumes Saturday.';
+            return;
+          }
+
+          var shiftLabel =
+            cachedContext.todayShift && cachedContext.todayShift.shiftCode
+              ? ' · Shift ' + cachedContext.todayShift.shiftCode
+              : '';
+          headingEl.textContent = 'Hi, ' + (cachedContext.staffName || 'Staff') + shiftLabel;
+          subtextEl.textContent =
+            'No mobile data needed. Capture your live shop selfie now and EMBER will sync automatically once internet returns.';
+          startOfflineBtn.classList.remove('hidden');
+        }
+
+        startOfflineBtn.addEventListener('click', startOfflineCameraFlow);
+        captureNowBtn.addEventListener('click', captureAndSave);
+        cancelCamBtn.addEventListener('click', function () {
+          stopCamera();
+          cameraStageEl.classList.add('hidden');
+          homeActionsEl.classList.remove('hidden');
+          initOfflineShell();
+        });
+
+        window.addEventListener('online', function () {
+          if (!window.__emberCaptureBusy) {
+            window.location.replace(ONLINE_URL);
+          }
+        });
+
+        initOfflineShell();
+      })();
+    </script>
   </body>
 </html>

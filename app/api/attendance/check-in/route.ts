@@ -4,6 +4,10 @@ import {
   compareProbeAgainstEnrollment,
   EMBEDDING_DIMENSION,
 } from '@/features/attendance/biometrics';
+import {
+  resolveOfflineCaptureTime,
+  type OfflineTimeSource,
+} from '@/features/attendance/offline-time';
 import { hasSupabaseServiceKey } from '@/lib/env';
 import { evaluateShopGeofence } from '@/lib/geofence';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -11,6 +15,7 @@ import { loadShopBiometricSettings, uploadPrivateFaceCapture } from '@/server/at
 import { requireApiAuth } from '@/server/auth';
 import { deserializeEnrollmentFromStorage } from '@/server/biometrics';
 import { dispatchNotificationWithPush } from '@/server/notifications';
+import { verifyOfflineTimeAnchor } from '@/server/offline-time';
 import { verifyBiometricCaptureFreshness } from '@/server/security';
 import { applyVerifiedCheckInShiftState, runAutoCloseExpiredShifts } from '@/server/shifts';
 import { getCurrentShift, isShopOpen, toDhakaDateKey } from '@/server/time';
@@ -35,6 +40,18 @@ const checkInSchema = z.object({
       accuracyMeters: z.number().finite().min(0).optional(),
       capturedAtMs: z.number().finite().optional(),
       isMock: z.boolean().optional(),
+    })
+    .optional(),
+  offlineCapture: z
+    .object({
+      queueId: z.string().min(8).max(120),
+      capturedAtMs: z.number().finite(),
+      captureElapsedMs: z.number().finite().optional(),
+      syncElapsedMs: z.number().finite().optional(),
+      gpsFixTimeMs: z.number().finite().optional(),
+      anchorToken: z.string().max(1000).optional(),
+      anchorElapsedMs: z.number().finite().optional(),
+      photoOnlyFallback: z.boolean().optional(),
     })
     .optional(),
 });
@@ -78,22 +95,87 @@ export async function POST(request: Request) {
   }
 
   // Always use authoritative server time in Asia/Dhaka
-  const serverNow = new Date();
-  const todayDhaka = toDhakaDateKey(serverNow);
+  const syncNow = new Date();
+  const admin = createAdminClient();
+  const staffId = auth.session.userId;
+  const offlineCapture = parsed.data.offlineCapture;
 
-  if (!isShopOpen(serverNow)) {
+  let isOfflineSync = false;
+  let effectiveCheckInTime = syncNow;
+  let offlineTimeSource: OfflineTimeSource | null = null;
+  let offlineTimeVerified = true;
+  let offlineTimeNote: string | null = null;
+
+  if (offlineCapture) {
+    // Idempotency check so flaky mobile reconnects never create duplicate attendance rows
+    const { data: existingOffline } = await admin
+      .from('attendance')
+      .select(
+        'id, check_in_time, status, match_score, checkin_distance_meters, offline_time_verified',
+      )
+      .eq('staff_id', staffId)
+      .eq('client_queue_id', offlineCapture.queueId)
+      .maybeSingle();
+
+    if (existingOffline) {
+      return NextResponse.json({
+        matched: true,
+        alreadySynced: true,
+        attendanceId: existingOffline.id,
+        status: existingOffline.status,
+        checkInTime: existingOffline.check_in_time,
+        matchScore: existingOffline.match_score ?? 0,
+        distanceMeters: existingOffline.checkin_distance_meters ?? null,
+        offlineTimeVerified: existingOffline.offline_time_verified,
+      });
+    }
+
+    const verifiedAnchor = verifyOfflineTimeAnchor(offlineCapture.anchorToken, staffId);
+    const timeRes = resolveOfflineCaptureTime({
+      serverSyncNowMs: syncNow.getTime(),
+      capturedAtMs: offlineCapture.capturedAtMs,
+      captureElapsedMs: offlineCapture.captureElapsedMs,
+      syncElapsedMs: offlineCapture.syncElapsedMs,
+      gpsFixTimeMs: offlineCapture.gpsFixTimeMs,
+      verifiedAnchorServerMs: verifiedAnchor?.serverNowMs,
+      anchorElapsedMs: offlineCapture.anchorElapsedMs,
+    });
+
+    if (!timeRes.ok) {
+      return NextResponse.json(
+        {
+          matched: false,
+          error: timeRes.reason,
+          tips: ['Open Check-In again inside the shop for a fresh capture.'],
+        },
+        { status: 400 },
+      );
+    }
+
+    isOfflineSync = true;
+    effectiveCheckInTime = new Date(timeRes.effectiveCheckInMs);
+    offlineTimeSource = timeRes.source;
+    offlineTimeVerified = timeRes.verified;
+    offlineTimeNote = timeRes.reason ?? null;
+  }
+
+  const todayDhaka = toDhakaDateKey(effectiveCheckInTime);
+
+  if (!isShopOpen(effectiveCheckInTime)) {
     return NextResponse.json(
       { error: 'Shop is closed on Fridays (Asia/Dhaka). Attendance check-in is disabled.' },
       { status: 400 },
     );
   }
 
-  const admin = createAdminClient();
-  const staffId = auth.session.userId;
   const settings = await loadShopBiometricSettings(admin);
 
   // 0. Mandatory Shop Map Geofence Enforcement (blocks check-in outside pinned shop area)
-  const geofenceCheck = evaluateShopGeofence(settings, parsed.data.location, serverNow.getTime());
+  const geofenceCheck = evaluateShopGeofence(
+    settings,
+    parsed.data.location,
+    effectiveCheckInTime.getTime(),
+  );
   if (!geofenceCheck.allowed) {
     await admin.from('face_scan_attempts').insert({
       staff_id: staffId,
@@ -134,9 +216,9 @@ export async function POST(request: Request) {
 
   // 1. Rate-limit check over recent failed attempts
   const rateWindowIso = new Date(
-    serverNow.getTime() - settings.rateLimitWindowMinutes * 60_000,
+    syncNow.getTime() - settings.rateLimitWindowMinutes * 60_000,
   ).toISOString();
-  const thirtyMinIso = new Date(serverNow.getTime() - 30 * 60_000).toISOString();
+  const thirtyMinIso = new Date(syncNow.getTime() - 30 * 60_000).toISOString();
 
   const { count: recentRateCount } = await admin
     .from('face_scan_attempts')
@@ -168,31 +250,33 @@ export async function POST(request: Request) {
 
   // 2. Capture freshness & replay protection
   const { livenessProof, embedding, photoDataUrl, captureNonce, capturedAtMs } = parsed.data;
-  const freshness = verifyBiometricCaptureFreshness(capturedAtMs, serverNow.getTime());
-  if (!freshness.valid) {
-    await admin.from('face_scan_attempts').insert({
-      staff_id: staffId,
-      liveness_passed: false,
-      result: 'liveness_failed',
-      liveness_reason: freshness.reason ?? 'Biometric capture freshness check failed',
-      client_meta: {
-        ...livenessProof,
-        ...(captureNonce ? { captureNonce } : {}),
-        ...(capturedAtMs !== undefined ? { capturedAtMs } : {}),
-      },
-    });
+  if (!isOfflineSync) {
+    const freshness = verifyBiometricCaptureFreshness(capturedAtMs, syncNow.getTime());
+    if (!freshness.valid) {
+      await admin.from('face_scan_attempts').insert({
+        staff_id: staffId,
+        liveness_passed: false,
+        result: 'liveness_failed',
+        liveness_reason: freshness.reason ?? 'Biometric capture freshness check failed',
+        client_meta: {
+          ...livenessProof,
+          ...(captureNonce ? { captureNonce } : {}),
+          ...(capturedAtMs !== undefined ? { capturedAtMs } : {}),
+        },
+      });
 
-    return NextResponse.json(
-      {
-        matched: false,
-        replayRejected: true,
-        failedCount: 1,
-        canRequestManualReview: false,
-        error: freshness.reason ?? 'Stale biometric capture rejected.',
-        tips: RETRY_TIPS,
-      },
-      { status: 422 },
-    );
+      return NextResponse.json(
+        {
+          matched: false,
+          replayRejected: true,
+          failedCount: 1,
+          canRequestManualReview: false,
+          error: freshness.reason ?? 'Stale biometric capture rejected.',
+          tips: RETRY_TIPS,
+        },
+        { status: 422 },
+      );
+    }
   }
 
   if (captureNonce) {
@@ -313,7 +397,7 @@ export async function POST(request: Request) {
   }
 
   // 4. Auto-close expired past shifts & resolve today's shift schedule for this staff member
-  await runAutoCloseExpiredShifts(admin, serverNow);
+  await runAutoCloseExpiredShifts(admin, syncNow);
 
   const { data: todayRows } = await admin
     .from('schedule')
@@ -323,7 +407,7 @@ export async function POST(request: Request) {
     .order('shift_code', { ascending: true });
 
   const allToday = todayRows ?? [];
-  const currentShift = getCurrentShift(serverNow);
+  const currentShift = getCurrentShift(effectiveCheckInTime);
   const mySchedules = allToday.filter((row) => row.assigned_staff_id === staffId);
   const targetSchedule =
     mySchedules.find((row) => row.shift_code === currentShift) ??
@@ -354,9 +438,12 @@ export async function POST(request: Request) {
   }
 
   // 5. Compare probe embedding against stored template on the server
-  const comparison = compareProbeAgainstEnrollment(embedding, storedEnrollment);
+  const photoOnlyOfflineFallback = Boolean(isOfflineSync && offlineCapture?.photoOnlyFallback);
+  const comparison = photoOnlyOfflineFallback
+    ? { score: 0, bestAngle: 'center' as const }
+    : compareProbeAgainstEnrollment(embedding, storedEnrollment);
 
-  if (comparison.score < settings.faceMatchThreshold) {
+  if (!photoOnlyOfflineFallback && comparison.score < settings.faceMatchThreshold) {
     await admin.from('face_scan_attempts').insert({
       staff_id: staffId,
       schedule_id: targetSchedule.id,
@@ -417,11 +504,14 @@ export async function POST(request: Request) {
   }
 
   // 6. Match succeeded -> upload private photo, insert attendance, run Phase 4 shift engine
+  const requiresOfflineAdminHold =
+    photoOnlyOfflineFallback || (isOfflineSync && !offlineTimeVerified);
+
   try {
     const { path: storagePath, signedUrl } = await uploadPrivateFaceCapture(
       admin,
       staffId,
-      'checkin',
+      isOfflineSync ? 'offline' : 'checkin',
       photoDataUrl,
     );
 
@@ -432,17 +522,30 @@ export async function POST(request: Request) {
       .insert({
         staff_id: staffId,
         schedule_id: targetSchedule.id,
-        check_in_time: serverNow.toISOString(),
+        check_in_time: effectiveCheckInTime.toISOString(),
         photo_url: storagePath,
-        match_score: comparison.score,
+        match_score: photoOnlyOfflineFallback ? null : comparison.score,
         status: 'pending',
-        is_manual_review: false,
+        is_manual_review: requiresOfflineAdminHold,
+        is_offline_sync: isOfflineSync,
+        offline_captured_at: isOfflineSync ? effectiveCheckInTime.toISOString() : null,
+        offline_synced_at: isOfflineSync ? syncNow.toISOString() : null,
+        offline_time_source: offlineTimeSource,
+        offline_time_verified: offlineTimeVerified,
+        client_queue_id: offlineCapture?.queueId ?? null,
         ...(parsed.data.location
           ? {
               checkin_latitude: parsed.data.location.latitude,
               checkin_longitude: parsed.data.location.longitude,
               checkin_accuracy_meters: parsed.data.location.accuracyMeters ?? null,
               checkin_distance_meters: geofenceCheck.distanceMeters ?? null,
+            }
+          : {}),
+        ...(requiresOfflineAdminHold
+          ? {
+              notes:
+                offlineTimeNote ??
+                'Offline selfie captured without face descriptor; pending Admin visual approval.',
             }
           : {}),
       })
@@ -453,29 +556,46 @@ export async function POST(request: Request) {
       throw new Error(attErr?.message ?? 'Failed to insert attendance record.');
     }
 
-    const shiftOutcome = await applyVerifiedCheckInShiftState({
-      db: admin,
-      staffId,
-      staffName: userRow.name,
-      attendanceId: createdAttendance.id,
-      targetSchedule,
-      allTodaySchedules: allToday,
-      serverNow,
-      matchScore: comparison.score,
-    });
+    const shiftOutcome = requiresOfflineAdminHold
+      ? {
+          shiftStatus: 'arrived' as const,
+          attendanceStatus: 'pending' as const,
+          waitingForHandover: false,
+          isLate: false,
+          lateMinutes: 0,
+        }
+      : await applyVerifiedCheckInShiftState({
+          db: admin,
+          staffId,
+          staffName: userRow.name,
+          attendanceId: createdAttendance.id,
+          targetSchedule,
+          allTodaySchedules: allToday,
+          serverNow: effectiveCheckInTime,
+          matchScore: comparison.score,
+          isOfflineSync,
+        });
+
+    if (isOfflineSync && !requiresOfflineAdminHold) {
+      await runAutoCloseExpiredShifts(admin, syncNow);
+    }
 
     await admin.from('face_scan_attempts').insert({
       staff_id: staffId,
       schedule_id: targetSchedule.id,
-      match_score: comparison.score,
-      liveness_passed: true,
-      result: 'matched',
+      match_score: photoOnlyOfflineFallback ? null : comparison.score,
+      liveness_passed: !photoOnlyOfflineFallback,
+      result: requiresOfflineAdminHold ? 'manual_review' : 'matched',
+      liveness_reason: isOfflineSync
+        ? `Offline sync (${offlineTimeSource ?? 'verified'}${offlineTimeNote ? ` · ${offlineTimeNote}` : ''})`
+        : null,
       photo_path: storagePath,
       client_meta: {
         bestAngle: comparison.bestAngle,
         ...livenessProof,
         ...(captureNonce ? { captureNonce } : {}),
         ...(capturedAtMs !== undefined ? { capturedAtMs } : {}),
+        ...(isOfflineSync ? { isOfflineSync: true, offlineTimeSource } : {}),
         ...(geofenceCheck.distanceMeters !== undefined
           ? { distanceMeters: geofenceCheck.distanceMeters }
           : {}),
@@ -492,6 +612,8 @@ export async function POST(request: Request) {
       matchScore: comparison.score,
       threshold: settings.faceMatchThreshold,
       distanceMeters: geofenceCheck.distanceMeters ?? null,
+      isOfflineSync,
+      offlineTimeVerified,
       photoSignedUrl: signedUrl,
       waitingForHandover: shiftOutcome.waitingForHandover,
       isLate: shiftOutcome.isLate,

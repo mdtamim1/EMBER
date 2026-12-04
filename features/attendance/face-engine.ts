@@ -75,3 +75,38 @@ export async function detectFaceFromVideo(
     embedding,
   };
 }
+
+/**
+ * Extracts a 128-dim face descriptor from a previously captured JPEG data URL
+ * (used when syncing cold-start 0-MB offline check-in selfies once internet returns).
+ */
+export async function detectFaceFromDataUrl(
+  photoDataUrl: string,
+): Promise<{ embedding: number[]; detectionScore: number } | null> {
+  if (typeof window === 'undefined' || !photoDataUrl) return null;
+
+  await loadFaceModels();
+  const faceapi = await getFaceApi();
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Failed to decode queued offline selfie photo.'));
+    el.src = photoDataUrl;
+  });
+
+  const result = await faceapi
+    .detectSingleFace(
+      img,
+      new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 }),
+    )
+    .withFaceLandmarks(true)
+    .withFaceDescriptor();
+
+  if (!result) return null;
+
+  return {
+    embedding: Array.from(result.descriptor),
+    detectionScore: result.detection.score,
+  };
+}

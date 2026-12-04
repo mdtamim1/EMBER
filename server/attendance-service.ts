@@ -65,7 +65,7 @@ export async function loadShopBiometricSettings(
 export async function uploadPrivateFaceCapture(
   client: SupabaseClient<Database>,
   staffId: string,
-  prefix: 'checkin' | 'manual' | 'enrolled' | 'avatar',
+  prefix: 'checkin' | 'offline' | 'manual' | 'enrolled' | 'avatar',
   photoDataUrl: string,
 ): Promise<{ path: string; signedUrl: string | null }> {
   const { buffer, mime } = decodeBase64Jpeg(photoDataUrl);

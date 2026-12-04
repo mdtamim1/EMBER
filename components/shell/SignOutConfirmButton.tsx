@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { GlowButton } from '@/components/ui/GlowButton';
 import { Modal } from '@/components/ui/Modal';
+import { clearOfflineBootstrapContext } from '@/lib/offline-queue';
 import { createClient } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
 
@@ -25,6 +26,7 @@ export function SignOutConfirmButton({
     setSigningOut(true);
     try {
       await Promise.allSettled([
+        clearOfflineBootstrapContext(),
         fetch('/auth/signout', { method: 'POST', credentials: 'same-origin' }),
         createClient().auth.signOut(),
       ]);

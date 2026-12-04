@@ -718,4 +718,122 @@ describe('EMBER End-to-End API Workflows (Check-In, Handover, Swap, Privacy)', (
       ),
     ).toBe(true);
   }, 15_000);
+
+  it('syncs offline check-ins with exact captured duty time, monotonic clock proof, and zero overlap error', async () => {
+    // 1. Online at 06:50 BDT -> Staff A receives signed offline anchor token
+    vi.setSystemTime(new Date('2026-12-07T06:50:00+06:00'));
+    activeActorId = IDS.staffA;
+    const { POST: consentPost } = await import('@/app/api/staff/biometric-consent/route');
+    const { GET: bootstrapGet } = await import('@/app/api/staff/offline-bootstrap/route');
+    const { POST: checkInPost } = await import('@/app/api/attendance/check-in/route');
+
+    await consentPost(
+      new Request('https://ember.local/api/staff/biometric-consent', {
+        method: 'POST',
+        body: JSON.stringify({ version: 'v1.0' }),
+      }),
+    );
+
+    const bootRes = await bootstrapGet();
+    expect(bootRes.status).toBe(200);
+    const bootJson = await bootRes.json();
+    expect(typeof bootJson.anchorToken).toBe('string');
+
+    // 2. At 12:05 BDT, Staff B (Shift B) checks in live while Staff A still has 0 MB offline
+    vi.setSystemTime(new Date('2026-12-07T12:05:00+06:00'));
+    activeActorId = IDS.staffB;
+    const checkInB = await checkInPost(
+      new Request('https://ember.local/api/attendance/check-in', {
+        method: 'POST',
+        body: JSON.stringify({
+          embedding: validEmbedding,
+          photoDataUrl: validPhoto,
+          captureNonce: crypto.randomUUID(),
+          capturedAtMs: Date.now(),
+          livenessProof: validLiveness,
+          location: {
+            latitude: 23.74655,
+            longitude: 90.37602,
+            accuracyMeters: 10,
+            capturedAtMs: Date.now(),
+          },
+        }),
+      }),
+    );
+    expect(checkInB.status).toBe(200);
+
+    // 3. At 13:05 BDT (6 hours after Shift A captured offline at 07:05 BDT!), Staff A reconnects & auto-syncs!
+    // Monotonic elapsed gap = 6 hours exactly. Even though phone syncs at 13:05 BDT, duty starts at 07:05 & ends cleanly when Shift B started (12:05)!
+    const syncNow = new Date('2026-12-07T13:05:00+06:00');
+    vi.setSystemTime(syncNow);
+    activeActorId = IDS.staffA;
+
+    const trueCaptureMs = new Date('2026-12-07T07:05:00+06:00').getTime();
+    const captureElapsedMs = 1_000_000;
+    const syncElapsedMs = captureElapsedMs + 6 * 60 * 60_000;
+    const queueId = crypto.randomUUID();
+
+    const syncRes = await checkInPost(
+      new Request('https://ember.local/api/attendance/check-in', {
+        method: 'POST',
+        body: JSON.stringify({
+          embedding: validEmbedding,
+          photoDataUrl: validPhoto,
+          captureNonce: crypto.randomUUID(),
+          capturedAtMs: trueCaptureMs,
+          livenessProof: validLiveness,
+          location: {
+            latitude: 23.74652,
+            longitude: 90.37601,
+            accuracyMeters: 12,
+            capturedAtMs: trueCaptureMs,
+          },
+          offlineCapture: {
+            queueId,
+            capturedAtMs: trueCaptureMs,
+            captureElapsedMs,
+            syncElapsedMs,
+            anchorToken: bootJson.anchorToken,
+          },
+        }),
+      }),
+    );
+
+    expect(syncRes.status).toBe(200);
+    const syncBody = await syncRes.json();
+    expect(syncBody.matched).toBe(true);
+    expect(syncBody.isOfflineSync).toBe(true);
+    expect(syncBody.offlineTimeVerified).toBe(true);
+    expect(syncBody.lateMinutes).toBe(5); // 07:05 vs 07:00 Shift A start (NOT 13:05 = +365m!)
+
+    const schedA = activeDb.tables.schedule.find((s) => s.id === IDS.schedA);
+    const schedB = activeDb.tables.schedule.find((s) => s.id === IDS.schedB);
+    expect(schedA?.status).toBe('handed_over');
+    expect(schedA?.actual_start_at).toBe(new Date('2026-12-07T07:05:00+06:00').toISOString());
+    // Capped accurately at Shift B's start so zero double-counted hours!
+    expect(schedA?.actual_end_at).toBe(schedB?.actual_start_at);
+
+    // 4. Duplicate retry of same queueId returns idempotent match without inserting duplicate attendance
+    const dupRes = await checkInPost(
+      new Request('https://ember.local/api/attendance/check-in', {
+        method: 'POST',
+        body: JSON.stringify({
+          embedding: validEmbedding,
+          photoDataUrl: validPhoto,
+          captureNonce: crypto.randomUUID(),
+          capturedAtMs: trueCaptureMs,
+          livenessProof: validLiveness,
+          offlineCapture: {
+            queueId,
+            capturedAtMs: trueCaptureMs,
+            captureElapsedMs,
+            syncElapsedMs,
+          },
+        }),
+      }),
+    );
+    expect(dupRes.status).toBe(200);
+    expect((await dupRes.json()).alreadySynced).toBe(true);
+    expect(activeDb.tables.attendance.filter((a) => a.staff_id === IDS.staffA)).toHaveLength(1);
+  }, 15_000);
 });

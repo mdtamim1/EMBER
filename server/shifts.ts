@@ -346,8 +346,9 @@ export async function applyVerifiedCheckInShiftState(params: {
   allTodaySchedules: ScheduleRow[];
   serverNow: Date;
   matchScore: number;
+  isOfflineSync?: boolean;
 }): Promise<{
-  shiftStatus: 'on_duty' | 'arrived';
+  shiftStatus: 'on_duty' | 'arrived' | 'handed_over';
   attendanceStatus: 'approved' | 'pending';
   waitingForHandover: boolean;
   isLate: boolean;
@@ -362,6 +363,7 @@ export async function applyVerifiedCheckInShiftState(params: {
     allTodaySchedules,
     serverNow,
     matchScore,
+    isOfflineSync = false,
   } = params;
 
   const targetSlot = toEngineSlot(targetSchedule);
@@ -379,6 +381,15 @@ export async function applyVerifiedCheckInShiftState(params: {
       throw new Error(res.reason);
     }
 
+    const nextB = allTodaySchedules.find((r) => r.shift_code === 'B') ?? null;
+    const nextBAlreadyStarted = Boolean(isOfflineSync && nextB?.actual_start_at);
+    const closedEndIso =
+      nextBAlreadyStarted &&
+      nextB?.actual_start_at &&
+      new Date(nextB.actual_start_at).getTime() >= res.actualStartAt.getTime()
+        ? nextB.actual_start_at
+        : null;
+
     await db
       .from('attendance')
       .update({
@@ -394,8 +405,9 @@ export async function applyVerifiedCheckInShiftState(params: {
     await db
       .from('schedule')
       .update({
-        status: 'on_duty',
+        status: closedEndIso ? 'handed_over' : 'on_duty',
         actual_start_at: res.actualStartAt.toISOString(),
+        ...(closedEndIso ? { actual_end_at: closedEndIso } : {}),
         is_late: res.isLate,
         late_minutes: res.lateMinutes,
         updated_at: nowIso,
@@ -437,7 +449,7 @@ export async function applyVerifiedCheckInShiftState(params: {
     }
 
     return {
-      shiftStatus: 'on_duty',
+      shiftStatus: closedEndIso ? 'handed_over' : 'on_duty',
       attendanceStatus: 'approved',
       waitingForHandover: false,
       isLate: res.isLate,
@@ -456,6 +468,27 @@ export async function applyVerifiedCheckInShiftState(params: {
 
   if (!incomingEval.ok) {
     throw new Error(incomingEval.reason);
+  }
+
+  // If outgoing shift was auto-closed at 22:00 only because incoming was syncing offline, trim outgoing end cleanly
+  if (
+    isOfflineSync &&
+    outgoingRow &&
+    outgoingRow.status === 'closed' &&
+    outgoingRow.auto_closed_at &&
+    outgoingRow.actual_start_at &&
+    outgoingRow.actual_end_at &&
+    new Date(outgoingRow.actual_start_at).getTime() <= incomingEval.arrivalTime.getTime() &&
+    new Date(outgoingRow.actual_end_at).getTime() > incomingEval.arrivalTime.getTime()
+  ) {
+    await db
+      .from('schedule')
+      .update({
+        status: 'handed_over',
+        actual_end_at: incomingEval.arrivalTime.toISOString(),
+        updated_at: nowIso,
+      })
+      .eq('id', outgoingRow.id);
   }
 
   if (incomingEval.requiresHandoverApproval && outgoingRow?.assigned_staff_id) {
@@ -529,11 +562,24 @@ export async function applyVerifiedCheckInShiftState(params: {
     })
     .eq('id', attendanceId);
 
+  const nextShiftCode = shiftCode === 'B' ? 'C' : null;
+  const nextRow = nextShiftCode
+    ? (allTodaySchedules.find((r) => r.shift_code === nextShiftCode) ?? null)
+    : null;
+  const incomingStartIso = incomingEval.incomingActualStartAt?.toISOString() ?? nowIso;
+  const nextShiftEndIso =
+    isOfflineSync &&
+    nextRow?.actual_start_at &&
+    new Date(nextRow.actual_start_at).getTime() >= new Date(incomingStartIso).getTime()
+      ? nextRow.actual_start_at
+      : null;
+
   await db
     .from('schedule')
     .update({
-      status: 'on_duty',
-      actual_start_at: incomingEval.incomingActualStartAt?.toISOString() ?? nowIso,
+      status: nextShiftEndIso ? 'handed_over' : 'on_duty',
+      actual_start_at: incomingStartIso,
+      ...(nextShiftEndIso ? { actual_end_at: nextShiftEndIso } : {}),
       is_late: incomingEval.isLate,
       late_minutes: incomingEval.lateMinutes,
       updated_at: nowIso,
@@ -552,7 +598,7 @@ export async function applyVerifiedCheckInShiftState(params: {
   });
 
   return {
-    shiftStatus: 'on_duty',
+    shiftStatus: nextShiftEndIso ? 'handed_over' : 'on_duty',
     attendanceStatus: 'approved',
     waitingForHandover: false,
     isLate: incomingEval.isLate,
