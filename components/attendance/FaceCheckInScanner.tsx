@@ -94,6 +94,8 @@ export function FaceCheckInScanner({
   const streamRef = useRef<MediaStream | null>(null);
   const trackerRef = useRef(new LivenessTracker());
   const locationRef = useRef<DeviceCheckInLocation | null>(null);
+  const locationPromiseRef = useRef<Promise<DeviceCheckInLocation> | null>(null);
+  const sessionIdRef = useRef(0);
   const loopActiveRef = useRef(false);
   const submittingRef = useRef(false);
   const [consentedLocally, setConsentedLocally] = useState(false);
@@ -107,6 +109,7 @@ export function FaceCheckInScanner({
   const [turnOk, setTurnOk] = useState(false);
   const [cameraError, setCameraError] = useState<CameraErrorInfo | null>(null);
   const [locationError, setLocationError] = useState<LocationErrorInfo | null>(null);
+  const [geofenceVerified, setGeofenceVerified] = useState(false);
   const [geofenceStatusText, setGeofenceStatusText] = useState<string | null>(null);
   const [geofenceBlockInfo, setGeofenceBlockInfo] = useState<{
     message: string;
@@ -121,6 +124,7 @@ export function FaceCheckInScanner({
   const [submittingManual, setSubmittingManual] = useState(false);
 
   const teardownCamera = useCallback(() => {
+    sessionIdRef.current += 1;
     loopActiveRef.current = false;
     stopMediaStream(streamRef.current);
     streamRef.current = null;
@@ -147,8 +151,17 @@ export function FaceCheckInScanner({
             (activeLocation.capturedAtMs !== undefined &&
               Date.now() - activeLocation.capturedAtMs > 90_000))
         ) {
-          activeLocation = await getCurrentDevicePosition();
-          locationRef.current = activeLocation;
+          try {
+            activeLocation = locationPromiseRef.current
+              ? await locationPromiseRef.current
+              : await getCurrentDevicePosition();
+            locationRef.current = activeLocation;
+            locationPromiseRef.current = null;
+          } catch (locErr) {
+            setLocationError(mapLocationError(locErr));
+            setPhase('location_error');
+            return;
+          }
         }
 
         if (geofence?.geofenceEnabled) {
@@ -249,14 +262,17 @@ export function FaceCheckInScanner({
 
   const startScannerSession = useCallback(async () => {
     teardownCamera();
+    const activeSession = sessionIdRef.current;
     trackerRef.current.reset();
     submittingRef.current = false;
     locationRef.current = null;
+    locationPromiseRef.current = null;
 
     setPhase('initializing');
     setCameraError(null);
     setLocationError(null);
     setGeofenceBlockInfo(null);
+    setGeofenceVerified(false);
     setGeofenceStatusText(null);
     setSuccessResult(null);
     setFailureResult(null);
@@ -264,11 +280,7 @@ export function FaceCheckInScanner({
     setBlinkOk(false);
     setTurnOk(false);
     setLivenessProgress(12);
-    setStatusPrompt(
-      geofence?.geofenceEnabled
-        ? 'Checking live shop GPS boundary...'
-        : 'Opening front camera & warming biometric models...',
-    );
+    setStatusPrompt('Opening front camera & warming biometric models...');
 
     if (geofence?.geofenceEnabled) {
       if (geofence.shopLatitude === null || geofence.shopLongitude === null) {
@@ -283,37 +295,49 @@ export function FaceCheckInScanner({
         return;
       }
 
-      let livePos: DeviceCheckInLocation;
-      try {
-        livePos = await getCurrentDevicePosition();
-      } catch (err) {
-        setLocationError(mapLocationError(err));
-        setPhase('location_error');
-        return;
-      }
+      setGeofenceStatusText('Checking shop location...');
+      const locPromise = getCurrentDevicePosition();
+      locationPromiseRef.current = locPromise;
 
-      const check = evaluateShopGeofence(geofence, livePos, Date.now());
-      if (!check.allowed) {
-        triggerHaptic('warning');
-        setGeofenceBlockInfo({
-          message: check.reason ?? 'Outside shop zone. Attendance is only allowed inside the shop.',
-          distanceMeters: check.distanceMeters ?? null,
-          maxRadiusMeters: geofence.shopRadiusMeters,
-          shopLabel: geofence.shopLocationLabel || 'Shop Area',
+      locPromise
+        .then((livePos) => {
+          if (sessionIdRef.current !== activeSession || submittingRef.current) return;
+          const check = evaluateShopGeofence(geofence, livePos, Date.now());
+          if (!check.allowed) {
+            teardownCamera();
+            triggerHaptic('warning');
+            setGeofenceBlockInfo({
+              message:
+                check.reason ?? 'Outside shop zone. Attendance is only allowed inside the shop.',
+              distanceMeters: check.distanceMeters ?? null,
+              maxRadiusMeters: geofence.shopRadiusMeters,
+              shopLabel: geofence.shopLocationLabel || 'Shop Area',
+            });
+            setPhase('outside_geofence');
+            return;
+          }
+
+          locationRef.current = livePos;
+          locationPromiseRef.current = null;
+          setGeofenceVerified(true);
+          setGeofenceStatusText(
+            `Shop Zone Verified · ${Math.round(check.distanceMeters ?? 0)}m (Max ${geofence.shopRadiusMeters}m)`,
+          );
+        })
+        .catch((err) => {
+          if (sessionIdRef.current !== activeSession || submittingRef.current) return;
+          teardownCamera();
+          setLocationError(mapLocationError(err));
+          setPhase('location_error');
         });
-        setPhase('outside_geofence');
-        return;
-      }
-
-      locationRef.current = livePos;
-      setGeofenceStatusText(
-        `Shop Zone Verified · ${Math.round(check.distanceMeters ?? 0)}m (Max ${geofence.shopRadiusMeters}m)`,
-      );
-      setStatusPrompt('Shop zone verified! Opening front camera...');
     }
 
     try {
       const [stream] = await Promise.all([requestFrontCameraStream(), loadFaceModels()]);
+      if (sessionIdRef.current !== activeSession) {
+        stopMediaStream(stream);
+        return;
+      }
       streamRef.current = stream;
 
       if (!videoRef.current) return;
@@ -548,7 +572,10 @@ export function FaceCheckInScanner({
                         : 'Blink / Slight Turn'}
                   </Badge>
                   {geofenceStatusText && (
-                    <Badge variant="approved" icon={<MapPin className="h-3 w-3" />}>
+                    <Badge
+                      variant={geofenceVerified ? 'approved' : 'waiting'}
+                      icon={<MapPin className="h-3 w-3" />}
+                    >
                       {geofenceStatusText}
                     </Badge>
                   )}
