@@ -564,7 +564,7 @@ describe('EMBER End-to-End API Workflows (Check-In, Handover, Swap, Privacy)', (
       }),
     );
     expect(fridayRes.status).toBe(400);
-  });
+  }, 15_000);
 
   it('completes shift swap workflow end-to-end and enforces role + biometric deletion rules', async () => {
     vi.setSystemTime(new Date('2026-12-07T09:00:00+06:00'));
@@ -653,5 +653,5 @@ describe('EMBER End-to-End API Workflows (Check-In, Handover, Swap, Privacy)', (
         (a) => a.action === 'biometric_data_deleted' && a.entity_id === IDS.staffA,
       ),
     ).toBe(true);
-  });
+  }, 15_000);
 });

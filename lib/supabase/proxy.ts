@@ -55,6 +55,14 @@ export async function updateSession(request: NextRequest) {
   }
 
   const pathname = request.nextUrl.pathname;
+
+  if (pathname === '/') {
+    const destUrl = request.nextUrl.clone();
+    destUrl.pathname = userId ? (jwtRole === 'admin' ? '/admin' : '/staff') : '/login';
+    destUrl.search = '';
+    return NextResponse.redirect(destUrl);
+  }
+
   const isProtected = PROTECTED_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );

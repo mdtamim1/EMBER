@@ -12,7 +12,6 @@ import {
   History,
   LayoutDashboard,
   LogOut,
-  Palette,
   ScanFace,
   Settings,
   Smartphone,
@@ -96,7 +95,7 @@ export function AdminSidebar({
     >
       {/* Brand header */}
       <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-5">
-        <Link href="/" className="min-w-0 focus-visible:outline-none">
+        <Link href="/admin" className="min-w-0 focus-visible:outline-none">
           <EmberLogo
             size="md"
             showWordmark={!collapsed}
@@ -200,17 +199,6 @@ export function AdminSidebar({
           >
             <Smartphone className="h-4 w-4 shrink-0 text-[#FF6A1A]" />
             {!collapsed && <span>Staff Portal View</span>}
-          </Link>
-          <Link
-            href="/design-preview"
-            title={collapsed ? 'Design Preview' : undefined}
-            className={cn(
-              'flex min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-sm text-[#A8948B] transition hover:bg-white/[0.04] hover:text-[#FFF7F2]',
-              collapsed && 'justify-center px-0',
-            )}
-          >
-            <Palette className="h-4 w-4 shrink-0 text-[#FFB347]" />
-            {!collapsed && <span>Design Preview</span>}
           </Link>
         </div>
       </div>

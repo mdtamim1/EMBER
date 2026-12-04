@@ -1,10 +1,8 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeft,
   Eye,
   EyeOff,
   Lock,
@@ -226,17 +224,9 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-dvh text-[#FFF7F2]">
-      <header className="border-b border-white/[0.06] bg-[#0A0706]/75 backdrop-blur-xl">
+      <header className="border-b border-white/[0.06] bg-[#0A0706]/75 pt-[env(safe-area-inset-top,var(--safe-area-inset-top,0px))] backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link href="/">
-              <GlowButton variant="ghost" size="sm" leftIcon={<ArrowLeft className="h-4 w-4" />}>
-                Home
-              </GlowButton>
-            </Link>
-            <div className="h-5 w-px bg-white/10" />
-            <EmberLogo size="sm" subtitle="Account Sign In & Sign Up" />
-          </div>
+          <EmberLogo size="sm" subtitle="Account Sign In & Sign Up" />
           <DhakaClockPill />
         </div>
       </header>

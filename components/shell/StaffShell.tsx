@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { Bell, Clock, LayoutGrid, LogOut, Shield } from 'lucide-react';
+import { Bell, Clock, LogOut, Shield } from 'lucide-react';
 import { AvatarFireRing } from '@/components/ui/AvatarFireRing';
 import { EmberLogo } from '@/components/ui/EmberLogo';
 import { cn } from '@/lib/utils';
@@ -58,7 +58,7 @@ export function StaffShell({
         )}
       >
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
-          <Link href="/" className="shrink-0">
+          <Link href="/staff" className="shrink-0">
             <EmberLogo size="sm" showWordmark subtitle="Staff Portal" />
           </Link>
 
@@ -75,14 +75,6 @@ export function StaffShell({
                 <span className="hidden sm:inline">Admin</span>
               </Link>
             )}
-
-            <Link
-              href="/design-preview"
-              title="Design Preview"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#D7C7BF] transition hover:border-[#FF6A1A]/40 hover:text-[#FFF7F2]"
-            >
-              <LayoutGrid className="h-4 w-4" />
-            </Link>
 
             {onSelectTab && (
               <button
