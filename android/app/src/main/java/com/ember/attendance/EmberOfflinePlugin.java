@@ -41,7 +41,7 @@ public class EmberOfflinePlugin extends Plugin {
     public void saveOfflineContext(PluginCall call) {
         Context context = getContext();
         String contextJson = call.getString("contextJson");
-        Long serverNowMs = call.hasOption("serverNowMs") ? call.getLong("serverNowMs") : null;
+        Long serverNowMs = call.getLong("serverNowMs");
         if (context == null || contextJson == null || contextJson.trim().isEmpty()) {
             call.reject("Missing offline context payload.");
             return;

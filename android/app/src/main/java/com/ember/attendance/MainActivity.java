@@ -1,6 +1,7 @@
 package com.ember.attendance;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -212,6 +213,7 @@ public class MainActivity extends BridgeActivity {
         return false;
     }
 
+    @SuppressLint("MissingPermission")
     private void registerNetworkRestoreMonitor() {
         try {
             connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
