@@ -1,12 +1,14 @@
 package com.ember.attendance;
 
 import android.Manifest;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -23,6 +25,8 @@ import java.util.Locale;
 public class MainActivity extends BridgeActivity {
 
     private static final int REQUEST_EMBER_PERMISSIONS = 1001;
+    private static final String PREFS_NAME = "ember_app_prefs";
+    private static final String KEY_INITIAL_PERMS_ASKED = "initial_permissions_asked_v1";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -100,20 +104,48 @@ public class MainActivity extends BridgeActivity {
 
                 super.onPermissionRequest(request);
             }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(
+                String origin,
+                GeolocationPermissions.Callback callback
+            ) {
+                Uri originUri = origin != null ? Uri.parse(origin) : null;
+                boolean hasLocation =
+                    ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_FINE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED
+                    || ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED;
+
+                if (originUri != null && isTrustedOrigin(originUri) && hasLocation) {
+                    callback.invoke(origin, true, true);
+                    return;
+                }
+
+                super.onGeolocationPermissionsShowPrompt(origin, callback);
+            }
         });
     }
 
     private void requestInitialPermissions() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (prefs.getBoolean(KEY_INITIAL_PERMS_ASKED, false)) {
+            return;
+        }
+
         List<String> missingPermissions = new ArrayList<>();
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             missingPermissions.add(Manifest.permission.CAMERA);
         }
 
-        if (
+        boolean hasAnyLocation =
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-                != PackageManager.PERMISSION_GRANTED
-        ) {
+                == PackageManager.PERMISSION_GRANTED
+            || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+
+        if (!hasAnyLocation) {
             missingPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
             missingPermissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         }
@@ -125,6 +157,8 @@ public class MainActivity extends BridgeActivity {
         ) {
             missingPermissions.add(Manifest.permission.POST_NOTIFICATIONS);
         }
+
+        prefs.edit().putBoolean(KEY_INITIAL_PERMS_ASKED, true).apply();
 
         if (!missingPermissions.isEmpty()) {
             ActivityCompat.requestPermissions(

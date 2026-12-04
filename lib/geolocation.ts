@@ -16,18 +16,27 @@ export async function getCurrentDevicePosition(): Promise<DeviceCheckInLocation>
   }
 
   if (Capacitor.isNativePlatform()) {
-    const status = await Geolocation.checkPermissions();
-    if (status.location !== 'granted' && status.coarseLocation !== 'granted') {
-      const requested = await Geolocation.requestPermissions();
-      if (requested.location !== 'granted' && requested.coarseLocation !== 'granted') {
+    let status = await Geolocation.checkPermissions();
+
+    const hasFine = status.location === 'granted';
+    const hasCoarse = status.coarseLocation === 'granted';
+
+    if (!hasFine && !hasCoarse) {
+      if (status.location === 'denied' && status.coarseLocation === 'denied') {
+        throw new Error('PERMISSION_DENIED: Location permission was denied.');
+      }
+      status = await Geolocation.requestPermissions();
+      if (status.location !== 'granted' && status.coarseLocation !== 'granted') {
         throw new Error('PERMISSION_DENIED: Location permission was denied.');
       }
     }
 
+    // Use high accuracy only when Precise location is granted; otherwise coarse avoids repeat OS prompts
+    const useHighAccuracy = status.location === 'granted';
     const pos = await Geolocation.getCurrentPosition({
-      enableHighAccuracy: true,
+      enableHighAccuracy: useHighAccuracy,
       timeout: 12000,
-      maximumAge: 0,
+      maximumAge: 15000,
     });
 
     return {
@@ -64,7 +73,7 @@ export async function getCurrentDevicePosition(): Promise<DeviceCheckInLocation>
       {
         enableHighAccuracy: true,
         timeout: 12000,
-        maximumAge: 0,
+        maximumAge: 15000,
       },
     );
   });
@@ -77,10 +86,10 @@ export function mapLocationError(err: unknown): LocationErrorInfo {
     return {
       title: 'Location Permission Required',
       message:
-        'EMBER must verify you are inside the shop before allowing face attendance check-in.',
+        'EMBER needs one-time location access to verify you are inside the shop before check-in.',
       tips: [
-        'Tap Allow on the device location permission prompt.',
-        'Or enable Location permission in Android App Settings -> EMBER -> Permissions.',
+        'Allow Location ("While using the app") once — EMBER will not keep asking again.',
+        'If blocked earlier, enable Location in Android Settings -> Apps -> EMBER -> Permissions.',
       ],
     };
   }
