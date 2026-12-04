@@ -12,7 +12,6 @@ import {
   Radio,
   Scale,
   ScanFace,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { FaceCheckInScanner } from '@/components/attendance/FaceCheckInScanner';
@@ -72,9 +71,6 @@ interface StaffPortalClientProps {
   userName: string;
   userPhone: string;
   myPhotoSignedUrl: string | null;
-  hasFaceEnrolled: boolean;
-  faceSampleCount: number;
-  biometricConsentAt: string | null;
   voiceAlertsEnabled: boolean;
   voiceReminderText: string;
   hasPinConfigured: boolean;
@@ -181,9 +177,6 @@ export function StaffPortalClient({
   userName,
   userPhone,
   myPhotoSignedUrl,
-  hasFaceEnrolled,
-  faceSampleCount,
-  biometricConsentAt,
   voiceAlertsEnabled,
   voiceReminderText,
   hasPinConfigured,
@@ -430,9 +423,7 @@ export function StaffPortalClient({
       <FaceCheckInScanner
         open={scannerOpen}
         staffId={userId}
-        hasBiometricConsent={Boolean(biometricConsentAt)}
         geofence={shopGeofence}
-        onConsentGranted={() => router.refresh()}
         onClose={() => setScannerOpen(false)}
         onSuccessComplete={() => router.refresh()}
       />
@@ -479,18 +470,8 @@ export function StaffPortalClient({
               {!profileSynced && (
                 <GlassCard variant="default" className="border-amber-400/35 bg-amber-500/10 p-3.5">
                   <p className="text-xs leading-relaxed text-amber-100">
-                    <strong className="font-semibold text-[#FFB347]">
-                      Database Profile Setup Needed:
-                    </strong>{' '}
-                    Your Auth account is signed in, but your row in{' '}
-                    <code className="text-[#FFE099]">public.users</code> isn&apos;t created yet. Run{' '}
-                    <code className="text-[#FFE099]">
-                      0011_ember_account_signup_and_session.sql
-                    </code>{' '}
-                    in Supabase SQL Editor (or add{' '}
-                    <code className="text-[#FFE099]">SUPABASE_SERVICE_ROLE_KEY</code> to{' '}
-                    <code className="text-[#FFE099]">.env.local</code>) so check-ins and shifts save
-                    to PostgreSQL.
+                    Syncing your staff profile — pull down to refresh if shifts do not appear right
+                    away.
                   </p>
                 </GlassCard>
               )}
@@ -591,15 +572,6 @@ export function StaffPortalClient({
                       </Badge>
                     )}
 
-                    <Badge
-                      variant={hasFaceEnrolled ? 'approved' : 'waiting'}
-                      icon={<ShieldCheck className="h-3 w-3" />}
-                    >
-                      {hasFaceEnrolled
-                        ? `Face Enrolled (${faceSampleCount} angles)`
-                        : 'Face Enrollment Pending'}
-                    </Badge>
-
                     {shopGeofence.geofenceEnabled && (
                       <Badge variant="ember" icon={<MapPin className="h-3 w-3" />}>
                         Shop Zone Only ({shopGeofence.shopRadiusMeters}m)
@@ -677,13 +649,6 @@ export function StaffPortalClient({
                       </GlowButton>
                     )}
                   </div>
-
-                  {!hasFaceEnrolled && !todayClosed && (
-                    <p className="mt-2.5 text-[11px] text-amber-300">
-                      Ask the Shop Owner to enroll your 5 face angles in Admin → Staff Roster before
-                      automated check-in.
-                    </p>
-                  )}
 
                   {/* Quick Personal Metrics Navigation Strip */}
                   <div className="mt-4 grid w-full grid-cols-3 gap-2">
@@ -1028,9 +993,6 @@ export function StaffPortalClient({
               userPhone={userPhone}
               role={role}
               photoSignedUrl={myPhotoSignedUrl}
-              hasFaceEnrolled={hasFaceEnrolled}
-              faceSampleCount={faceSampleCount}
-              biometricConsentAt={biometricConsentAt}
               voiceAlertsEnabled={voiceAlertsEnabled}
               hasPinConfigured={hasPinConfigured}
               pinUpdatedAt={pinUpdatedAt}

@@ -515,9 +515,10 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
                       </div>
                       <p className="font-mono text-xs text-[#9B8A82]">{u.phone}</p>
                       <p className="mt-0.5 text-[11px] text-[#D7C7BF]">
-                        {enrolled ? `Face (${u.face_sample_count} angles)` : 'Face pending'} ·{' '}
-                        {u.biometric_consent_at ? 'Consented' : 'No consent'} ·{' '}
-                        {u.hasPin ? 'PIN active' : 'No PIN'}
+                        {enrolled
+                          ? `Face Verified (${u.face_sample_count} angles)`
+                          : 'Face Pending'}{' '}
+                        · {u.hasPin ? 'PIN active' : 'No PIN'}
                       </p>
                     </div>
                   </div>

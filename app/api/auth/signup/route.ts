@@ -1,16 +1,47 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { EMBEDDING_DIMENSION, FACE_ANGLES } from '@/features/attendance/biometrics';
 import { hasSupabaseServiceKey } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { normalizePhoneE164 } from '@/lib/utils';
+import { uploadPrivateFaceCapture } from '@/server/attendance-service';
+import { serializeEnrollmentForStorage } from '@/server/biometrics';
 import { consumeRateLimit } from '@/server/security';
+import type { Json } from '@/types/database';
+
+const faceSampleSchema = z.object({
+  angle: z.enum(FACE_ANGLES),
+  embedding: z.array(z.number().finite()).length(EMBEDDING_DIMENSION),
+});
 
 const signupSchema = z.object({
   name: z.string().trim().min(2, 'Full name is required (min 2 characters).').max(120),
   email: z.string().trim().email('Enter a valid email address.').max(160),
   phone: z.string().trim().min(8, 'Enter a valid mobile number.').max(20),
   password: z.string().min(6, 'Password must be at least 6 characters.').max(72),
+  accountType: z.enum(['staff', 'admin']).optional().default('staff'),
+  faceSamples: z.array(faceSampleSchema).length(FACE_ANGLES.length).optional(),
+  photoDataUrl: z.string().optional(),
 });
+
+export async function GET() {
+  if (!hasSupabaseServiceKey()) {
+    return NextResponse.json({ adminExists: true });
+  }
+  try {
+    const adminDb = createAdminClient();
+    const { count } = await adminDb
+      .from('users')
+      .select('id', { count: 'exact', head: true })
+      .eq('role', 'admin');
+    return NextResponse.json(
+      { adminExists: (count ?? 0) > 0 },
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } },
+    );
+  } catch {
+    return NextResponse.json({ adminExists: true });
+  }
+}
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -45,7 +76,6 @@ export async function POST(request: Request) {
     );
   }
 
-  // If service role key is not yet configured in .env.local, fall back cleanly to client supabase.auth.signUp
   if (!hasSupabaseServiceKey()) {
     return NextResponse.json({
       ok: true,
@@ -56,16 +86,28 @@ export async function POST(request: Request) {
   }
 
   const adminDb = createAdminClient();
-  const { data: existingPhone } = await adminDb
-    .from('users')
-    .select('id')
-    .eq('phone', e164Phone)
-    .maybeSingle();
+
+  const [{ data: existingPhone }, { count: existingAdmins }] = await Promise.all([
+    adminDb.from('users').select('id').eq('phone', e164Phone).maybeSingle(),
+    adminDb.from('users').select('id', { count: 'exact', head: true }).eq('role', 'admin'),
+  ]);
 
   if (existingPhone) {
     return NextResponse.json(
       { error: 'An account with this phone number already exists. Please Sign In instead.' },
       { status: 409 },
+    );
+  }
+
+  // Only allow creating the very first Admin when zero admins exist in the database
+  const assignedRole: 'admin' | 'staff' =
+    parsed.data.accountType === 'admin' && (existingAdmins ?? 0) === 0 ? 'admin' : 'staff';
+
+  const faceSamples = parsed.data.faceSamples;
+  if (assignedRole === 'staff' && (!faceSamples || faceSamples.length !== FACE_ANGLES.length)) {
+    return NextResponse.json(
+      { error: 'Complete 5-angle face verification setup to finish staff sign up.' },
+      { status: 400 },
     );
   }
 
@@ -75,7 +117,7 @@ export async function POST(request: Request) {
     phone: e164Phone,
     email_confirm: true,
     phone_confirm: true,
-    app_metadata: { role: 'staff' },
+    app_metadata: { role: assignedRole },
     user_metadata: { name: parsed.data.name, phone: e164Phone },
   });
 
@@ -89,13 +131,45 @@ export async function POST(request: Request) {
   }
 
   const nowIso = new Date().toISOString();
+  const userId = createdAuth.user.id;
+  let encodedEmbedding: Json | null = null;
+  let photoPath: string | null = null;
+
+  if (faceSamples && faceSamples.length === FACE_ANGLES.length) {
+    encodedEmbedding = serializeEnrollmentForStorage(faceSamples) as Json;
+    if (parsed.data.photoDataUrl) {
+      try {
+        const uploaded = await uploadPrivateFaceCapture(
+          adminDb,
+          userId,
+          'enrolled',
+          parsed.data.photoDataUrl,
+        );
+        photoPath = uploaded.path;
+      } catch {
+        // Embedding saved; avatar photo optional
+      }
+    }
+  }
+
   const { error: profileErr } = await adminDb.from('users').upsert(
     {
-      id: createdAuth.user.id,
-      role: 'staff',
+      id: userId,
+      role: assignedRole,
       name: parsed.data.name,
       phone: e164Phone,
       active: true,
+      ...(encodedEmbedding
+        ? {
+            face_embedding: encodedEmbedding,
+            face_enrolled_at: nowIso,
+            face_enrolled_by: userId,
+            face_sample_count: faceSamples!.length,
+            biometric_consent_at: nowIso,
+            biometric_consent_version: 'v1.0',
+          }
+        : {}),
+      ...(photoPath ? { photo_url: photoPath } : {}),
       created_at: nowIso,
       updated_at: nowIso,
     },
@@ -107,17 +181,25 @@ export async function POST(request: Request) {
   }
 
   await adminDb.from('audit_log').insert({
-    actor_id: createdAuth.user.id,
-    action: 'staff_signed_up',
+    actor_id: userId,
+    action: assignedRole === 'admin' ? 'owner_admin_signed_up' : 'staff_signed_up',
     entity_type: 'users',
-    entity_id: createdAuth.user.id,
-    details: { name: parsed.data.name, email, phone: e164Phone },
+    entity_id: userId,
+    details: {
+      name: parsed.data.name,
+      email,
+      phone: e164Phone,
+      role: assignedRole,
+      faceEnrolled: Boolean(encodedEmbedding),
+    },
   });
 
   return NextResponse.json({
     ok: true,
     instantReady: true,
     useClientSignUp: false,
-    userId: createdAuth.user.id,
+    userId,
+    role: assignedRole,
+    faceEnrolled: Boolean(encodedEmbedding),
   });
 }

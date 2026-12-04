@@ -70,6 +70,8 @@ export async function POST(request: Request) {
         face_enrolled_at: enrolledAt,
         face_enrolled_by: auth.session.userId,
         face_sample_count: samples.length,
+        biometric_consent_at: enrolledAt,
+        biometric_consent_version: 'v1.0',
         ...(photoPath ? { photo_url: photoPath } : {}),
         updated_at: enrolledAt,
       })

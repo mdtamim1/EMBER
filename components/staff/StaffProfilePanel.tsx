@@ -2,7 +2,7 @@
 
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { formatInTimeZone } from 'date-fns-tz';
-import { Camera, KeyRound, LogOut, Phone, ShieldAlert, ShieldCheck, Volume2 } from 'lucide-react';
+import { Camera, KeyRound, LogOut, Phone, Volume2 } from 'lucide-react';
 import { SignOutConfirmButton } from '@/components/shell/SignOutConfirmButton';
 import { TiltCard } from '@/components/three';
 import { AvatarFireRing, Badge, GlassCard, GlowButton, Input, useToast } from '@/components/ui';
@@ -15,9 +15,6 @@ interface StaffProfilePanelProps {
   userPhone: string;
   role: UserRole;
   photoSignedUrl: string | null;
-  hasFaceEnrolled: boolean;
-  faceSampleCount: number;
-  biometricConsentAt: string | null;
   voiceAlertsEnabled: boolean;
   hasPinConfigured: boolean;
   pinUpdatedAt: string | null;
@@ -58,9 +55,6 @@ export function StaffProfilePanel({
   userPhone,
   role,
   photoSignedUrl,
-  hasFaceEnrolled,
-  faceSampleCount,
-  biometricConsentAt,
   voiceAlertsEnabled,
   hasPinConfigured,
   pinUpdatedAt,
@@ -71,7 +65,6 @@ export function StaffProfilePanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(photoSignedUrl);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [updatingConsent, setUpdatingConsent] = useState(false);
 
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -196,15 +189,6 @@ export function StaffProfilePanel({
             </p>
 
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1 sm:justify-start">
-              <Badge
-                variant={hasFaceEnrolled ? 'approved' : 'waiting'}
-                icon={<ShieldCheck className="h-3 w-3" />}
-              >
-                {hasFaceEnrolled
-                  ? `Face Enrolled (${faceSampleCount} angles)`
-                  : 'Face Enrollment Pending'}
-              </Badge>
-
               <button
                 type="button"
                 onClick={onOpenAlertsTab}
@@ -306,100 +290,6 @@ export function StaffProfilePanel({
             {hasPinConfigured ? 'Update Security PIN' : 'Save Security PIN'}
           </GlowButton>
         </form>
-      </GlassCard>
-
-      <GlassCard variant="default" className="space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {biometricConsentAt ? (
-              <ShieldCheck className="h-4 w-4 text-emerald-300" />
-            ) : (
-              <ShieldAlert className="h-4 w-4 text-amber-300" />
-            )}
-            <h3 className="font-display text-base font-bold text-[#FFF7F2]">
-              Biometric Privacy &amp; Face Data Consent
-            </h3>
-          </div>
-          <Badge variant={biometricConsentAt ? 'approved' : 'waiting'}>
-            {biometricConsentAt
-              ? `Consented ${formatInTimeZone(new Date(biometricConsentAt), SHOP_TIMEZONE, 'dd MMM yyyy')}`
-              : 'Consent Needed'}
-          </Badge>
-        </div>
-
-        <p className="text-xs leading-relaxed text-[#D7C7BF]">
-          Your 5-angle facial template is stored encrypted at rest solely for shop attendance
-          check-in. Check-in photos are stored inside a private bucket signed only for verification.
-          You can withdraw biometric consent at any time or ask the Shop Owner to permanently purge
-          your face data.
-        </p>
-
-        <div className="flex flex-wrap gap-2">
-          {biometricConsentAt ? (
-            <GlowButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              loading={updatingConsent}
-              onClick={async () => {
-                setUpdatingConsent(true);
-                try {
-                  const res = await fetch('/api/staff/biometric-consent', { method: 'DELETE' });
-                  const payload = await res.json();
-                  if (!res.ok) throw new Error(payload.error ?? 'Could not withdraw consent.');
-                  pushToast({
-                    title: 'Biometric consent withdrawn',
-                    description: 'Ask the Shop Owner if you also want stored templates purged.',
-                    variant: 'info',
-                  });
-                  onRefresh();
-                } catch (err) {
-                  pushToast({
-                    title: 'Action failed',
-                    description: err instanceof Error ? err.message : 'Unable to update consent.',
-                    variant: 'error',
-                  });
-                } finally {
-                  setUpdatingConsent(false);
-                }
-              }}
-            >
-              Withdraw Biometric Consent
-            </GlowButton>
-          ) : (
-            <GlowButton
-              type="button"
-              variant="primary"
-              size="sm"
-              loading={updatingConsent}
-              leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
-              onClick={async () => {
-                setUpdatingConsent(true);
-                try {
-                  const res = await fetch('/api/staff/biometric-consent', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ version: 'v1.0' }),
-                  });
-                  const payload = await res.json();
-                  if (!res.ok) throw new Error(payload.error ?? 'Could not record consent.');
-                  pushToast({ title: 'Biometric consent recorded', variant: 'success' });
-                  onRefresh();
-                } catch (err) {
-                  pushToast({
-                    title: 'Action failed',
-                    description: err instanceof Error ? err.message : 'Unable to record consent.',
-                    variant: 'error',
-                  });
-                } finally {
-                  setUpdatingConsent(false);
-                }
-              }}
-            >
-              Grant Biometric Consent
-            </GlowButton>
-          )}
-        </div>
       </GlassCard>
 
       <GlassCard variant="default" className="flex flex-wrap items-center justify-between gap-3">

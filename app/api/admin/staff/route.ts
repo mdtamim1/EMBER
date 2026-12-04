@@ -114,6 +114,8 @@ export async function POST(request: Request) {
       active: true,
       pin_hash: pinHash,
       pin_updated_at: pinHash ? nowIso : null,
+      biometric_consent_at: nowIso,
+      biometric_consent_version: 'v1.0',
       created_at: nowIso,
       updated_at: nowIso,
     })

@@ -1,33 +1,44 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  ArrowLeft,
+  Crown,
   Eye,
   EyeOff,
   Lock,
   Mail,
   Phone,
+  ScanFace,
   ShieldCheck,
   Sparkles,
   User,
   UserPlus,
 } from 'lucide-react';
+import { FaceEnrollmentCapture } from '@/components/attendance/FaceEnrollmentCapture';
 import { DhakaClockPill } from '@/components/shell';
 import { FlameOrb, PageTransition, TiltCard } from '@/components/three';
 import { Badge, EmberLogo, GlowButton, Input, useToast } from '@/components/ui';
+import type { FaceAngleSample } from '@/features/attendance';
 import { isAndroidAppUserAgent } from '@/lib/app-context';
 import { isNativeApp } from '@/lib/capacitor';
 import { createClient } from '@/lib/supabase/client';
 import { cn, normalizePhoneE164 } from '@/lib/utils';
 
 type AuthMode = 'login' | 'signup';
+type SignUpStep = 'details' | 'face';
 
 export default function LoginPage() {
   const router = useRouter();
   const { pushToast } = useToast();
 
   const [mode, setMode] = useState<AuthMode>('login');
+  const [signupStep, setSignupStep] = useState<SignUpStep>('details');
+  const [isStaffOnlyApp, setIsStaffOnlyApp] = useState(false);
+  const [adminExists, setAdminExists] = useState(true);
+  const [accountType, setAccountType] = useState<'staff' | 'admin'>('staff');
+
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('+880');
@@ -38,45 +49,80 @@ export default function LoginPage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
-  const navigateAfterAuth = async (userId: string, appMetadataRole?: string) => {
-    const supabase = createClient();
-    let resolvedRole =
-      appMetadataRole === 'admin' || appMetadataRole === 'staff' ? appMetadataRole : null;
+  useEffect(() => {
+    let active = true;
+    const staffApp = isNativeApp() || isAndroidAppUserAgent(navigator.userAgent);
 
-    if (!resolvedRole) {
-      const { data: profile } = await supabase
-        .from('users')
-        .select('role')
-        .eq('id', userId)
-        .maybeSingle();
-      resolvedRole = profile?.role === 'admin' ? 'admin' : 'staff';
-    }
+    const checkBootstrapState = async () => {
+      if (active) {
+        setIsStaffOnlyApp(staffApp);
+      }
+      if (staffApp) return;
+      try {
+        const res = await fetch('/api/auth/signup', { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const json = (await res.json()) as { adminExists?: boolean };
+        if (json.adminExists === false) {
+          setAdminExists(false);
+          setAccountType('admin');
+        }
+      } catch {
+        // Default safely to existing-admin behavior
+      }
+    };
 
-    const runningStaffApp = isNativeApp() || isAndroidAppUserAgent(navigator.userAgent);
-    const destRole = runningStaffApp ? 'staff' : resolvedRole;
+    const timer = window.setTimeout(() => {
+      void checkBootstrapState();
+    }, 0);
 
-    pushToast({
-      title: 'Signed In · Welcome to EMBER',
-      description:
-        destRole === 'admin'
-          ? 'Opening Admin Command Center (session stays active until Log Out).'
-          : 'Opening your Staff Portal (session stays active until Log Out).',
-      variant: 'success',
-    });
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
-    const params = new URLSearchParams(window.location.search);
-    const nextParam = params.get('next');
-    if (destRole === 'staff') {
-      router.replace('/staff');
-    } else if (nextParam === '/admin') {
-      router.replace('/admin');
-    } else if (nextParam === '/staff') {
-      router.replace('/staff');
-    } else {
-      router.replace('/admin');
-    }
-    router.refresh();
-  };
+  const navigateAfterAuth = useCallback(
+    async (userId: string, appMetadataRole?: string) => {
+      const supabase = createClient();
+      let resolvedRole =
+        appMetadataRole === 'admin' || appMetadataRole === 'staff' ? appMetadataRole : null;
+
+      if (!resolvedRole) {
+        const { data: profile } = await supabase
+          .from('users')
+          .select('role')
+          .eq('id', userId)
+          .maybeSingle();
+        resolvedRole = profile?.role === 'admin' ? 'admin' : 'staff';
+      }
+
+      const runningStaffApp = isNativeApp() || isAndroidAppUserAgent(navigator.userAgent);
+      const destRole = runningStaffApp ? 'staff' : resolvedRole;
+
+      pushToast({
+        title: 'Signed In · Welcome to EMBER',
+        description:
+          destRole === 'admin'
+            ? 'Opening Admin Command Center.'
+            : 'Ready for shop attendance (stays logged in until Log Out).',
+        variant: 'success',
+      });
+
+      const params = new URLSearchParams(window.location.search);
+      const nextParam = params.get('next');
+      if (destRole === 'staff') {
+        router.replace('/staff');
+      } else if (nextParam === '/admin') {
+        router.replace('/admin');
+      } else if (nextParam === '/staff') {
+        router.replace('/staff');
+      } else {
+        router.replace('/admin');
+      }
+      router.refresh();
+    },
+    [pushToast, router],
+  );
 
   const handleSignIn = async (event: FormEvent) => {
     event.preventDefault();
@@ -118,7 +164,100 @@ export default function LoginPage() {
     }
   };
 
-  const handleSignUp = async (event: FormEvent) => {
+  const executeSignUp = useCallback(
+    async (faceSamples?: FaceAngleSample[], photoDataUrl?: string) => {
+      const cleanName = name.trim();
+      const cleanEmail = email.trim().toLowerCase();
+      const e164Phone = normalizePhoneE164(phone);
+      const chosenType = !isStaffOnlyApp && !adminExists ? accountType : 'staff';
+
+      setErrorMsg('');
+      setLoading(true);
+      try {
+        const res = await fetch('/api/auth/signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            email: cleanEmail,
+            phone: e164Phone,
+            password,
+            accountType: chosenType,
+            ...(faceSamples ? { faceSamples } : {}),
+            ...(photoDataUrl ? { photoDataUrl } : {}),
+          }),
+        });
+        const payload = await res.json();
+
+        if (!res.ok) {
+          throw new Error(payload.error ?? 'Could not create account.');
+        }
+
+        const supabase = createClient();
+
+        if (payload.instantReady) {
+          const { data: loginData, error: loginErr } = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password,
+          });
+          if (loginErr || !loginData.user) {
+            throw new Error(loginErr?.message ?? 'Account created; please sign in.');
+          }
+          await navigateAfterAuth(
+            loginData.user.id,
+            (loginData.user.app_metadata as { role?: string } | undefined)?.role ?? payload.role,
+          );
+          return;
+        }
+
+        const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: { name: cleanName, phone: e164Phone },
+          },
+        });
+
+        if (signUpErr) throw new Error(signUpErr.message);
+
+        if (signUpData.session && signUpData.user) {
+          await navigateAfterAuth(
+            signUpData.user.id,
+            (signUpData.user.app_metadata as { role?: string } | undefined)?.role,
+          );
+          return;
+        }
+
+        setMode('login');
+        setSignupStep('details');
+        setInfoMsg('Account created! Confirm your email if prompted, then Sign In.');
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to register account.';
+        setErrorMsg(message);
+        setSignupStep('details');
+        pushToast({
+          title: 'Sign up failed',
+          description: message,
+          variant: 'error',
+        });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      accountType,
+      adminExists,
+      email,
+      isStaffOnlyApp,
+      name,
+      navigateAfterAuth,
+      password,
+      phone,
+      pushToast,
+    ],
+  );
+
+  const handleSignUpDetailsSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
@@ -148,86 +287,16 @@ export default function LoginPage() {
       return;
     }
 
-    setLoading(true);
-    try {
-      const res = await fetch('/api/auth/signup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: cleanName,
-          email: cleanEmail,
-          phone: e164Phone,
-          password,
-        }),
-      });
-      const payload = await res.json();
-
-      if (!res.ok) {
-        throw new Error(payload.error ?? 'Could not create account.');
-      }
-
-      const supabase = createClient();
-
-      if (payload.instantReady) {
-        const { data: loginData, error: loginErr } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
-          password,
-        });
-        if (loginErr || !loginData.user) {
-          throw new Error(loginErr?.message ?? 'Account created; please sign in.');
-        }
-        await navigateAfterAuth(
-          loginData.user.id,
-          (loginData.user.app_metadata as { role?: string } | undefined)?.role,
-        );
-        return;
-      }
-
-      // Fallback client signup when SUPABASE_SERVICE_ROLE_KEY is not yet in .env.local
-      const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: {
-          data: {
-            name: cleanName,
-            phone: e164Phone,
-          },
-        },
-      });
-
-      if (signUpErr) {
-        throw new Error(signUpErr.message);
-      }
-
-      if (signUpData.session && signUpData.user) {
-        await navigateAfterAuth(
-          signUpData.user.id,
-          (signUpData.user.app_metadata as { role?: string } | undefined)?.role,
-        );
-        return;
-      }
-
-      setMode('login');
-      setInfoMsg(
-        'Account created! Check your email inbox to confirm (or turn off "Confirm email" in Supabase Auth -> Providers -> Email for instant signup), then Sign In.',
-      );
-      pushToast({
-        title: 'Account created',
-        description: 'Confirm your email or sign in once email confirmation is disabled.',
-        variant: 'ember',
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to register account.';
-      setErrorMsg(message);
-      pushToast({
-        title: 'Sign up failed',
-        description: message,
-        variant: 'error',
-      });
-    } finally {
-      setLoading(false);
+    const chosenType = !isStaffOnlyApp && !adminExists ? accountType : 'staff';
+    if (chosenType === 'admin') {
+      await executeSignUp();
+      return;
     }
+
+    setSignupStep('face');
   };
+
+  const canChooseOwnerBootstrap = !isStaffOnlyApp && !adminExists;
 
   return (
     <div className="min-h-dvh text-[#FFF7F2]">
@@ -240,10 +309,9 @@ export default function LoginPage() {
 
       <PageTransition>
         <main className="mx-auto grid max-w-5xl items-center gap-6 px-4 py-5 sm:gap-10 sm:px-6 sm:py-10 lg:grid-cols-[0.95fr_1.05fr] lg:py-16">
-          {/* Left visual hero */}
           <div className="flex flex-col items-center text-center lg:items-start lg:text-left">
             <Badge variant="ember" pulse icon={<Sparkles className="h-3 w-3" />}>
-              EMBER Staff Access
+              EMBER Attendance Access
             </Badge>
             <div className="my-2 hidden sm:my-4 sm:block">
               <FlameOrb mode={mode === 'signup' ? 'scanning' : 'idle'} size="md" />
@@ -252,23 +320,27 @@ export default function LoginPage() {
               <FlameOrb mode={mode === 'signup' ? 'scanning' : 'idle'} size="sm" />
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-[#FFF7F2] sm:text-4xl">
-              {mode === 'login' ? 'Sign in to EMBER.' : 'Create your staff account.'}
+              {mode === 'login'
+                ? 'Sign in to EMBER.'
+                : signupStep === 'face'
+                  ? 'Face Verification Setup.'
+                  : 'Create your account.'}
             </h1>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#D7C7BF] sm:mt-2 sm:text-sm">
-              Sign in once to check in, approve shift handovers, and manage swaps — stays logged in
-              until you confirm Log Out.
+              {mode === 'signup'
+                ? 'Complete your 5-angle face setup once during Sign Up — inside the app you go straight to Attendance.'
+                : 'Sign in once for instant attendance check-in — stays signed in until you confirm Log Out.'}
             </p>
           </div>
 
-          {/* Right auth card */}
           <TiltCard variant="elevated" animatedBorder>
             <div className="space-y-5">
-              {/* Mode Switcher */}
               <div className="grid grid-cols-2 gap-2 rounded-2xl border border-white/10 bg-[#0A0706]/70 p-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     setMode('login');
+                    setSignupStep('details');
                     setErrorMsg('');
                     setInfoMsg('');
                   }}
@@ -286,6 +358,7 @@ export default function LoginPage() {
                   type="button"
                   onClick={() => {
                     setMode('signup');
+                    setSignupStep('details');
                     setErrorMsg('');
                     setInfoMsg('');
                   }}
@@ -313,7 +386,7 @@ export default function LoginPage() {
                     label="Account Email"
                     type="email"
                     autoComplete="email"
-                    placeholder="rafi@ember.shop"
+                    placeholder="you@email.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     leftIcon={<Mail className="h-4 w-4" />}
@@ -350,11 +423,12 @@ export default function LoginPage() {
 
                   {errorMsg && /invalid|credential|confirm/i.test(errorMsg) && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-                      <span>Account not created yet?</span>
+                      <span>New here?</span>
                       <button
                         type="button"
                         onClick={() => {
                           setMode('signup');
+                          setSignupStep('details');
                           setErrorMsg('');
                         }}
                         className="cursor-pointer font-semibold text-[#FFB347] underline-offset-4 hover:underline"
@@ -375,13 +449,49 @@ export default function LoginPage() {
                     Sign In &amp; Stay Logged In
                   </GlowButton>
                 </form>
-              ) : (
-                <form onSubmit={handleSignUp} className="space-y-3.5">
+              ) : signupStep === 'details' ? (
+                <form onSubmit={handleSignUpDetailsSubmit} className="space-y-3.5">
+                  {canChooseOwnerBootstrap && (
+                    <div className="space-y-1.5 rounded-2xl border border-[#FFB347]/35 bg-[#FF6A1A]/10 p-3">
+                      <p className="text-xs font-semibold text-[#FFB347]">
+                        Fresh Shop Setup · Select First Account Role
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAccountType('admin')}
+                          className={cn(
+                            'flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition',
+                            accountType === 'admin'
+                              ? 'border-[#FFB347] bg-[#FF6A1A]/25 text-[#FFF7F2]'
+                              : 'border-white/10 bg-[#0A0706]/50 text-[#AD9B92]',
+                          )}
+                        >
+                          <Crown className="h-3.5 w-3.5 text-[#FFB347]" />
+                          Shop Owner (Admin)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAccountType('staff')}
+                          className={cn(
+                            'flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition',
+                            accountType === 'staff'
+                              ? 'border-[#FFB347] bg-[#FF6A1A]/25 text-[#FFF7F2]'
+                              : 'border-white/10 bg-[#0A0706]/50 text-[#AD9B92]',
+                          )}
+                        >
+                          <ScanFace className="h-3.5 w-3.5 text-[#FF6A1A]" />
+                          Staff Member
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <Input
                     label="Full Name"
                     type="text"
                     autoComplete="name"
-                    placeholder="e.g. Tariq Ahmed"
+                    placeholder="Enter full name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     leftIcon={<User className="h-4 w-4" />}
@@ -392,7 +502,7 @@ export default function LoginPage() {
                     label="Email Address"
                     type="email"
                     autoComplete="email"
-                    placeholder="you@example.com"
+                    placeholder="you@email.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     leftIcon={<Mail className="h-4 w-4" />}
@@ -404,7 +514,7 @@ export default function LoginPage() {
                     type="tel"
                     inputMode="tel"
                     autoComplete="tel"
-                    placeholder="+8801712441104"
+                    placeholder="+88017XXXXXXXX"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     leftIcon={<Phone className="h-4 w-4" />}
@@ -443,17 +553,56 @@ export default function LoginPage() {
                     size="lg"
                     fullWidth
                     loading={loading}
-                    leftIcon={<UserPlus className="h-4 w-4" />}
+                    leftIcon={
+                      canChooseOwnerBootstrap && accountType === 'admin' ? (
+                        <Crown className="h-4 w-4" />
+                      ) : (
+                        <ScanFace className="h-4 w-4" />
+                      )
+                    }
                   >
-                    Create Account &amp; Enter EMBER
+                    {canChooseOwnerBootstrap && accountType === 'admin'
+                      ? 'Create Shop Owner Account'
+                      : 'Next: Setup Face Verification →'}
                   </GlowButton>
                 </form>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <Badge variant="on_duty" icon={<ScanFace className="h-3 w-3" />}>
+                        Step 2 of 2 · Face Verification Setup
+                      </Badge>
+                      <p className="mt-1 text-xs text-[#D7C7BF]">
+                        Complete 5 quick face angles to finish registration and unlock attendance.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => setSignupStep('details')}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-[#D7C7BF] hover:text-[#FFF7F2]"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      Back
+                    </button>
+                  </div>
+
+                  <FaceEnrollmentCapture
+                    active={mode === 'signup' && signupStep === 'face'}
+                    saving={loading}
+                    savingLabel="Creating account & saving face setup..."
+                    onComplete={(samples, previewPhoto) => {
+                      void executeSignUp(samples, previewPhoto);
+                    }}
+                  />
+
+                  {errorMsg && <p className="text-xs font-medium text-[#FF6B6B]">{errorMsg}</p>}
+                </div>
               )}
 
               <p className="text-center text-[11px] leading-relaxed text-[#AD9B92]">
-                Authorized EMBER members only. New staff can register via{' '}
-                <strong className="text-[#FFF7F2]">Sign Up</strong> above — your account remains
-                logged in until you confirm Log Out.
+                Your session remains signed in on this device until you confirm Log Out.
               </p>
             </div>
           </TiltCard>

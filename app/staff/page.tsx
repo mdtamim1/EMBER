@@ -238,9 +238,6 @@ export default async function StaffPortalPage() {
       userName={session.profile.name}
       userPhone={session.profile.phone}
       myPhotoSignedUrl={myPhotoSignedUrl}
-      hasFaceEnrolled={Boolean(session.profile.face_enrolled_at)}
-      faceSampleCount={session.profile.face_sample_count ?? 0}
-      biometricConsentAt={session.profile.biometric_consent_at ?? null}
       voiceAlertsEnabled={session.profile.voice_alerts_enabled ?? true}
       voiceReminderText={voiceReminderText}
       hasPinConfigured={Boolean(session.profile.pin_hash)}

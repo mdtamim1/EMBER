@@ -40,7 +40,6 @@ import {
 } from '@/features/attendance';
 import { detectFaceFromVideo, loadFaceModels } from '@/features/attendance/face-engine';
 import { cn } from '@/lib/utils';
-import { BiometricConsentScreen } from './BiometricConsentScreen';
 import { EmberParticleBurst } from './EmberParticleBurst';
 
 type ScannerPhase =
@@ -84,9 +83,7 @@ interface CheckInFailureResult {
 interface FaceCheckInScannerProps {
   open: boolean;
   staffId?: string;
-  hasBiometricConsent?: boolean;
   geofence?: ShopGeofenceConfig;
-  onConsentGranted?: () => void;
   onClose: () => void;
   onSuccessComplete: () => void;
 }
@@ -94,9 +91,7 @@ interface FaceCheckInScannerProps {
 export function FaceCheckInScanner({
   open,
   staffId,
-  hasBiometricConsent = true,
   geofence,
-  onConsentGranted,
   onClose,
   onSuccessComplete,
 }: FaceCheckInScannerProps) {
@@ -108,8 +103,6 @@ export function FaceCheckInScanner({
   const sessionIdRef = useRef(0);
   const loopActiveRef = useRef(false);
   const submittingRef = useRef(false);
-  const [consentedLocally, setConsentedLocally] = useState(false);
-  const effectiveConsent = hasBiometricConsent || consentedLocally;
 
   const [phase, setPhase] = useState<ScannerPhase>('initializing');
   const [statusPrompt, setStatusPrompt] = useState('Starting front camera & biometric engine...');
@@ -448,7 +441,7 @@ export function FaceCheckInScanner({
   }, [geofence, submitAutomatedScan, teardownCamera]);
 
   useEffect(() => {
-    if (!open || !effectiveConsent) {
+    if (!open) {
       teardownCamera();
       return;
     }
@@ -456,7 +449,7 @@ export function FaceCheckInScanner({
     return () => {
       teardownCamera();
     };
-  }, [open, effectiveConsent, startScannerSession, teardownCamera]);
+  }, [open, startScannerSession, teardownCamera]);
 
   const handleManualReviewSubmit = async () => {
     if (!manualPhotoUrl) return;
@@ -545,101 +538,81 @@ export function FaceCheckInScanner({
 
       {/* Main Viewport */}
       <div className="relative flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-6">
-        {!effectiveConsent ? (
-          <BiometricConsentScreen
-            onConsented={() => {
-              setConsentedLocally(true);
-              onConsentGranted?.();
-            }}
-            onCancel={() => {
-              teardownCamera();
-              onClose();
-            }}
-          />
-        ) : null}
-
-        {effectiveConsent &&
-          (phase === 'initializing' || phase === 'scanning' || phase === 'submitting') && (
-            <div className="flex w-full max-w-md flex-col items-center space-y-6">
-              {/* 3D-Styled Scanning Ring & Camera Viewport */}
-              <div className="relative flex h-80 w-72 items-center justify-center sm:h-96 sm:w-80">
-                {/* Animated fire conic progress ring */}
-                <div
-                  aria-hidden="true"
-                  className={cn(
-                    'absolute inset-0 rounded-[46%] p-[3px] transition-all duration-300',
-                    faceDetected
-                      ? 'shadow-[0_0_52px_rgba(255,106,26,0.58)]'
-                      : 'shadow-[0_0_24px_rgba(255,106,26,0.22)]',
-                  )}
-                  style={{
-                    background: `conic-gradient(#FFB347 ${livenessProgress * 3.6}deg, rgba(255,106,26,0.16) 0deg)`,
-                  }}
-                >
-                  <div className="h-full w-full rounded-[45%] bg-[#0A0706]" />
-                </div>
-
-                {/* Live mirrored front video */}
-                <div className="relative h-[calc(100%-14px)] w-[calc(100%-14px)] overflow-hidden rounded-[44%] border border-[#FF6A1A]/30 bg-[#140F0D]">
-                  <video
-                    ref={videoRef}
-                    playsInline
-                    muted
-                    autoPlay
-                    className="h-full w-full -scale-x-100 object-cover"
-                  />
-
-                  {/* Scanning horizontal laser sweep */}
-                  {phase === 'scanning' && (
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 animate-pulse bg-gradient-to-r from-transparent via-[#FFB347] to-transparent opacity-80"
-                    />
-                  )}
-
-                  {phase !== 'scanning' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 backdrop-blur-sm">
-                      <Flame className="h-9 w-9 animate-pulse text-[#FF6A1A]" />
-                      <p className="mt-2 text-xs font-medium text-[#FFF7F2]">
-                        {phase === 'initializing' ? 'Starting Camera...' : 'Verifying on Server...'}
-                      </p>
-                    </div>
-                  )}
-                </div>
+        {(phase === 'initializing' || phase === 'scanning' || phase === 'submitting') && (
+          <div className="flex w-full max-w-md flex-col items-center space-y-6">
+            {/* 3D-Styled Scanning Ring & Camera Viewport */}
+            <div className="relative flex h-80 w-72 items-center justify-center sm:h-96 sm:w-80">
+              {/* Animated fire conic progress ring */}
+              <div
+                aria-hidden="true"
+                className={cn(
+                  'absolute inset-0 rounded-[46%] p-[3px] transition-all duration-300',
+                  faceDetected
+                    ? 'shadow-[0_0_52px_rgba(255,106,26,0.58)]'
+                    : 'shadow-[0_0_24px_rgba(255,106,26,0.22)]',
+                )}
+                style={{
+                  background: `conic-gradient(#FFB347 ${livenessProgress * 3.6}deg, rgba(255,106,26,0.16) 0deg)`,
+                }}
+              >
+                <div className="h-full w-full rounded-[45%] bg-[#0A0706]" />
               </div>
 
-              {/* Live Status & Liveness Indicators */}
-              <div className="w-full space-y-3 text-center">
-                <p className="font-display text-base font-semibold text-[#FFF7F2]">
-                  {statusPrompt}
-                </p>
+              {/* Live mirrored front video */}
+              <div className="relative h-[calc(100%-14px)] w-[calc(100%-14px)] overflow-hidden rounded-[44%] border border-[#FF6A1A]/30 bg-[#140F0D]">
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  autoPlay
+                  className="h-full w-full -scale-x-100 object-cover"
+                />
 
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Badge variant={faceDetected ? 'on_duty' : 'neutral'} pulse={faceDetected}>
-                    {faceDetected ? 'Face Locked' : 'Looking for Face'}
-                  </Badge>
-                  <Badge
-                    variant={blinkOk || turnOk ? 'approved' : 'waiting'}
-                    icon={<Eye className="h-3 w-3" />}
-                  >
-                    {blinkOk
-                      ? 'Blink Verified'
-                      : turnOk
-                        ? 'Motion Verified'
-                        : 'Blink / Slight Turn'}
-                  </Badge>
-                  {geofenceStatusText && (
-                    <Badge
-                      variant={geofenceVerified ? 'approved' : 'waiting'}
-                      icon={<MapPin className="h-3 w-3" />}
-                    >
-                      {geofenceStatusText}
-                    </Badge>
-                  )}
-                </div>
+                {/* Scanning horizontal laser sweep */}
+                {phase === 'scanning' && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 animate-pulse bg-gradient-to-r from-transparent via-[#FFB347] to-transparent opacity-80"
+                  />
+                )}
+
+                {phase !== 'scanning' && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 backdrop-blur-sm">
+                    <Flame className="h-9 w-9 animate-pulse text-[#FF6A1A]" />
+                    <p className="mt-2 text-xs font-medium text-[#FFF7F2]">
+                      {phase === 'initializing' ? 'Starting Camera...' : 'Verifying on Server...'}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
-          )}
+
+            {/* Live Status & Liveness Indicators */}
+            <div className="w-full space-y-3 text-center">
+              <p className="font-display text-base font-semibold text-[#FFF7F2]">{statusPrompt}</p>
+
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Badge variant={faceDetected ? 'on_duty' : 'neutral'} pulse={faceDetected}>
+                  {faceDetected ? 'Face Locked' : 'Looking for Face'}
+                </Badge>
+                <Badge
+                  variant={blinkOk || turnOk ? 'approved' : 'waiting'}
+                  icon={<Eye className="h-3 w-3" />}
+                >
+                  {blinkOk ? 'Blink Verified' : turnOk ? 'Motion Verified' : 'Blink / Slight Turn'}
+                </Badge>
+                {geofenceStatusText && (
+                  <Badge
+                    variant={geofenceVerified ? 'approved' : 'waiting'}
+                    icon={<MapPin className="h-3 w-3" />}
+                  >
+                    {geofenceStatusText}
+                  </Badge>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {phase === 'success' && successResult && (
           <div className="relative w-full max-w-md">
