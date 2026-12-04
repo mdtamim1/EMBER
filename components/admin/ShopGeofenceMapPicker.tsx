@@ -40,7 +40,7 @@ interface ShopGeofenceMapPickerProps {
   }) => void;
 }
 
-const RADIUS_PRESETS = [25, 50, 75, 100, 150] as const;
+const RADIUS_PRESETS = [20, 30, 50, 75, 100] as const;
 
 export function ShopGeofenceMapPicker({
   enabled,
@@ -346,7 +346,8 @@ export function ShopGeofenceMapPicker({
                   : 'border-white/10 bg-white/[0.03] text-[#9B8A82] hover:text-[#FFF7F2]'
               }`}
             >
-              {preset}m{preset === 50 ? ' (Recommended Indoor)' : ''}
+              {preset}m
+              {preset === 30 ? ' (Strict Indoor)' : preset === 50 ? ' (Standard Shop)' : ''}
             </button>
           ))}
         </div>

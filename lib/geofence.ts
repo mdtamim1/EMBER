@@ -11,11 +11,13 @@ export interface DeviceCheckInLocation {
   longitude: number;
   accuracyMeters?: number;
   capturedAtMs?: number;
+  isMock?: boolean;
 }
 
 export type GeofenceRejectionCode =
   | 'SHOP_LOCATION_UNSET'
   | 'LOCATION_REQUIRED'
+  | 'MOCK_LOCATION'
   | 'STALE_LOCATION'
   | 'LOW_ACCURACY'
   | 'OUTSIDE_GEOFENCE';
@@ -102,6 +104,16 @@ export function evaluateShopGeofence(
     };
   }
 
+  if (location.isMock === true) {
+    return {
+      allowed: false,
+      enforced: true,
+      code: 'MOCK_LOCATION',
+      reason:
+        'Fake GPS / Mock Location detected on this phone. Turn off Mock Location apps and use real GPS inside the shop.',
+    };
+  }
+
   if (location.capturedAtMs !== undefined) {
     if (
       serverNowMs - location.capturedAtMs > MAX_GPS_AGE_MS ||
@@ -116,7 +128,8 @@ export function evaluateShopGeofence(
     }
   }
 
-  const maxAllowedAccuracy = Math.max(config.shopRadiusMeters * 4, 250);
+  const maxAllowedAccuracy =
+    config.shopRadiusMeters <= 60 ? 150 : Math.max(config.shopRadiusMeters * 4, 250);
   if (
     location.accuracyMeters !== undefined &&
     Number.isFinite(location.accuracyMeters) &&

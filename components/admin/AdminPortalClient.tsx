@@ -8,6 +8,7 @@ import {
   Camera,
   Check,
   Clock,
+  ExternalLink,
   Filter,
   MapPin,
   Radio,
@@ -56,6 +57,76 @@ type AuditRow = Database['public']['Tables']['audit_log']['Row'];
 type ScanAttemptRow = Database['public']['Tables']['face_scan_attempts']['Row'];
 type DeliveryRow = Database['public']['Tables']['notification_deliveries']['Row'];
 type ClosureRow = Database['public']['Tables']['monthly_closures']['Row'];
+
+function buildGoogleMapsPinUrl(
+  latitude: number | null | undefined,
+  longitude: number | null | undefined,
+): string | null {
+  if (
+    typeof latitude !== 'number' ||
+    typeof longitude !== 'number' ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    (latitude === 0 && longitude === 0)
+  ) {
+    return null;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${latitude.toFixed(6)},${longitude.toFixed(6)}`;
+}
+
+function AttendanceLocationProof({
+  latitude,
+  longitude,
+  distanceMeters,
+  accuracyMeters,
+  compact = false,
+}: {
+  latitude: number | null | undefined;
+  longitude: number | null | undefined;
+  distanceMeters: number | null | undefined;
+  accuracyMeters: number | null | undefined;
+  compact?: boolean;
+}) {
+  const mapUrl = buildGoogleMapsPinUrl(latitude, longitude);
+  const hasDistance = typeof distanceMeters === 'number' && Number.isFinite(distanceMeters);
+  const hasAccuracy = typeof accuracyMeters === 'number' && Number.isFinite(accuracyMeters);
+
+  if (!mapUrl && !hasDistance && !hasAccuracy) {
+    return null;
+  }
+
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-1.5',
+        compact ? 'mt-1 text-[10px]' : 'mt-1.5 text-[11px]',
+      )}
+    >
+      {hasDistance && (
+        <span className="inline-flex items-center gap-1 rounded-full border border-[#FF6A1A]/30 bg-[#FF6A1A]/10 px-2 py-0.5 font-mono text-[#FFB347]">
+          {Math.round(distanceMeters)}m from shop
+        </span>
+      )}
+      {hasAccuracy && (
+        <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[#D7C7BF]">
+          GPS ±{Math.round(accuracyMeters)}m
+        </span>
+      )}
+      {mapUrl && (
+        <a
+          href={mapUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+        >
+          <MapPin className="h-2.5 w-2.5" />
+          View on Map
+          <ExternalLink className="h-2.5 w-2.5" />
+        </a>
+      )}
+    </div>
+  );
+}
 
 interface AdminPortalClientProps {
   adminName: string;
@@ -532,10 +603,14 @@ export function AdminPortalClient({
                               : att.match_score !== null
                                 ? `Match ${(att.match_score * 100).toFixed(1)}%`
                                 : (att.notes ?? 'Checked in')}
-                            {att.checkin_distance_meters !== null
-                              ? ` · ${Math.round(att.checkin_distance_meters)}m from shop`
-                              : ''}
                           </p>
+                          <AttendanceLocationProof
+                            latitude={att.checkin_latitude}
+                            longitude={att.checkin_longitude}
+                            distanceMeters={att.checkin_distance_meters}
+                            accuracyMeters={att.checkin_accuracy_meters}
+                            compact
+                          />
                         </div>
                       </div>
                     );
@@ -837,11 +912,14 @@ export function AdminPortalClient({
                                 {att.match_score !== null
                                   ? `Match ${(att.match_score * 100).toFixed(1)}% · `
                                   : ''}
-                                {att.checkin_distance_meters !== null
-                                  ? `${Math.round(att.checkin_distance_meters)}m from shop · `
-                                  : ''}
                                 {att.notes ?? 'Biometric check-in'}
                               </p>
+                              <AttendanceLocationProof
+                                latitude={att.checkin_latitude}
+                                longitude={att.checkin_longitude}
+                                distanceMeters={att.checkin_distance_meters}
+                                accuracyMeters={att.checkin_accuracy_meters}
+                              />
                             </div>
                           </div>
 
@@ -882,39 +960,61 @@ export function AdminPortalClient({
                   <p className="text-xs text-[#9B8A82]">No scan attempts logged yet.</p>
                 ) : (
                   <div className="space-y-2">
-                    {scanAttempts.slice(0, 12).map((attempt) => (
-                      <div
-                        key={attempt.id}
-                        className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0A0706]/50 px-3.5 py-2.5 text-xs"
-                      >
-                        <div>
-                          <span className="font-semibold text-[#FFF7F2]">
-                            {userMap.get(attempt.staff_id)?.name ?? 'Staff'}
-                          </span>{' '}
-                          <span className="text-[#9B8A82]">
-                            · {attempt.liveness_reason ?? attempt.result}
-                          </span>
+                    {scanAttempts.slice(0, 12).map((attempt) => {
+                      const meta =
+                        attempt.client_meta && typeof attempt.client_meta === 'object'
+                          ? (attempt.client_meta as Record<string, unknown>)
+                          : null;
+                      const metaLat = typeof meta?.latitude === 'number' ? meta.latitude : null;
+                      const metaLng = typeof meta?.longitude === 'number' ? meta.longitude : null;
+                      const metaDist =
+                        typeof meta?.distanceMeters === 'number' ? meta.distanceMeters : null;
+                      const metaAcc =
+                        typeof meta?.accuracyMeters === 'number' ? meta.accuracyMeters : null;
+
+                      return (
+                        <div
+                          key={attempt.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0A0706]/50 px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div>
+                              <span className="font-semibold text-[#FFF7F2]">
+                                {userMap.get(attempt.staff_id)?.name ?? 'Staff'}
+                              </span>{' '}
+                              <span className="text-[#9B8A82]">
+                                · {attempt.liveness_reason ?? attempt.result}
+                              </span>
+                            </div>
+                            <AttendanceLocationProof
+                              latitude={metaLat}
+                              longitude={metaLng}
+                              distanceMeters={metaDist}
+                              accuracyMeters={metaAcc}
+                              compact
+                            />
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {attempt.match_score !== null && (
+                              <span className="font-mono text-[#FFB347]">
+                                {(attempt.match_score * 100).toFixed(1)}%
+                              </span>
+                            )}
+                            <Badge
+                              variant={
+                                attempt.result === 'matched'
+                                  ? 'approved'
+                                  : attempt.result === 'manual_review'
+                                    ? 'waiting'
+                                    : 'rejected'
+                              }
+                            >
+                              {attempt.result}
+                            </Badge>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          {attempt.match_score !== null && (
-                            <span className="font-mono text-[#FFB347]">
-                              {(attempt.match_score * 100).toFixed(1)}%
-                            </span>
-                          )}
-                          <Badge
-                            variant={
-                              attempt.result === 'matched'
-                                ? 'approved'
-                                : attempt.result === 'manual_review'
-                                  ? 'waiting'
-                                  : 'rejected'
-                            }
-                          >
-                            {attempt.result}
-                          </Badge>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </GlassCard>

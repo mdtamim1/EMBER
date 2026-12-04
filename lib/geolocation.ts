@@ -1,8 +1,18 @@
 'use client';
 
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import type { DeviceCheckInLocation } from '@/lib/geofence';
+
+interface MockLocationCheckResult {
+  checked: boolean;
+  isMock: boolean;
+  provider?: string;
+}
+
+const EmberLocationSecurity = registerPlugin<{
+  checkMockLocation(): Promise<MockLocationCheckResult>;
+}>('EmberLocationSecurity');
 
 export interface LocationErrorInfo {
   title: string;
@@ -39,11 +49,28 @@ export async function getCurrentDevicePosition(): Promise<DeviceCheckInLocation>
       maximumAge: 15000,
     });
 
+    let isMockDetected = false;
+    if (Capacitor.isPluginAvailable('EmberLocationSecurity')) {
+      try {
+        const mockCheck = await EmberLocationSecurity.checkMockLocation();
+        isMockDetected = Boolean(mockCheck?.isMock);
+      } catch {
+        // Ignore bridge unavailability on older cached shells
+      }
+    }
+
+    if (isMockDetected) {
+      throw new Error(
+        'MOCK_LOCATION_DETECTED: Fake GPS / Mock Location apps cannot be used for shop attendance.',
+      );
+    }
+
     return {
       latitude: pos.coords.latitude,
       longitude: pos.coords.longitude,
       accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined,
       capturedAtMs: Date.now(),
+      isMock: false,
     };
   }
 
@@ -81,6 +108,17 @@ export async function getCurrentDevicePosition(): Promise<DeviceCheckInLocation>
 
 export function mapLocationError(err: unknown): LocationErrorInfo {
   const msg = err instanceof Error ? err.message : String(err ?? '');
+
+  if (/MOCK_LOCATION/i.test(msg)) {
+    return {
+      title: 'Fake GPS / Mock Location Blocked',
+      message: 'EMBER detected an active Fake GPS or Mock Location provider on this device.',
+      tips: [
+        'Turn off any Fake GPS or location spoofing apps on your phone.',
+        'Open Android Settings -> Developer Options -> Select mock location app -> None, then tap Re-check Location inside the shop.',
+      ],
+    };
+  }
 
   if (/PERMISSION_DENIED|denied/i.test(msg)) {
     return {

@@ -34,6 +34,7 @@ const checkInSchema = z.object({
       longitude: z.number().finite(),
       accuracyMeters: z.number().finite().min(0).optional(),
       capturedAtMs: z.number().finite().optional(),
+      isMock: z.boolean().optional(),
     })
     .optional(),
 });
@@ -97,7 +98,10 @@ export async function POST(request: Request) {
     await admin.from('face_scan_attempts').insert({
       staff_id: staffId,
       liveness_passed: false,
-      result: geofenceCheck.code === 'OUTSIDE_GEOFENCE' ? 'outside_geofence' : 'liveness_failed',
+      result:
+        geofenceCheck.code === 'OUTSIDE_GEOFENCE' || geofenceCheck.code === 'MOCK_LOCATION'
+          ? 'outside_geofence'
+          : 'liveness_failed',
       liveness_reason: geofenceCheck.reason ?? 'Shop geofence check failed',
       client_meta: {
         geofenceCode: geofenceCheck.code ?? 'OUTSIDE_GEOFENCE',

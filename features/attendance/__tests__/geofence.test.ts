@@ -98,4 +98,34 @@ describe('Shop geofence distance and enforcement', () => {
     const res = evaluateShopGeofence({ ...DHAKA_SHOP, geofenceEnabled: false }, null, Date.now());
     expect(res).toEqual({ allowed: true, enforced: false });
   });
+
+  it('rejects mock GPS locations and coarse low-accuracy readings for tight indoor radiuses', () => {
+    const now = Date.now();
+    const mockRes = evaluateShopGeofence(
+      DHAKA_SHOP,
+      {
+        latitude: 23.7465,
+        longitude: 90.376,
+        accuracyMeters: 8,
+        capturedAtMs: now - 500,
+        isMock: true,
+      },
+      now,
+    );
+    expect(mockRes.allowed).toBe(false);
+    expect(mockRes.code).toBe('MOCK_LOCATION');
+
+    const coarseRes = evaluateShopGeofence(
+      { ...DHAKA_SHOP, shopRadiusMeters: 40 },
+      {
+        latitude: 23.7465,
+        longitude: 90.376,
+        accuracyMeters: 220,
+        capturedAtMs: now - 500,
+      },
+      now,
+    );
+    expect(coarseRes.allowed).toBe(false);
+    expect(coarseRes.code).toBe('LOW_ACCURACY');
+  });
 });

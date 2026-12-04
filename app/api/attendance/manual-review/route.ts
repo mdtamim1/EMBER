@@ -17,6 +17,7 @@ const manualReviewSchema = z.object({
       longitude: z.number().finite(),
       accuracyMeters: z.number().finite().min(0).optional(),
       capturedAtMs: z.number().finite().optional(),
+      isMock: z.boolean().optional(),
     })
     .optional(),
 });
