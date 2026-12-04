@@ -295,6 +295,7 @@ export type Database = {
           schedule_id: string | null;
           settled: boolean;
           source: string;
+          split_group_id: string | null;
           swap_request_id: string | null;
           to_staff_id: string;
         };
@@ -311,6 +312,7 @@ export type Database = {
           schedule_id?: string | null;
           settled?: boolean;
           source: string;
+          split_group_id?: string | null;
           swap_request_id?: string | null;
           to_staff_id: string;
         };
@@ -326,6 +328,7 @@ export type Database = {
           schedule_id?: string | null;
           settled?: boolean;
           source?: string;
+          split_group_id?: string | null;
           swap_request_id?: string | null;
           to_staff_id?: string;
         };
@@ -504,6 +507,8 @@ export type Database = {
           assigned_staff_id: string | null;
           auto_closed_at: string | null;
           created_at: string;
+          custom_end_time: string | null;
+          custom_start_time: string | null;
           id: string;
           is_friday_closed: boolean;
           is_late: boolean;
@@ -512,6 +517,8 @@ export type Database = {
           original_staff_id: string | null;
           shift_code: string;
           shift_date: string;
+          split_group_id: string | null;
+          split_role: string | null;
           status: string;
           updated_at: string;
         };
@@ -522,6 +529,8 @@ export type Database = {
           assigned_staff_id?: string | null;
           auto_closed_at?: string | null;
           created_at?: string;
+          custom_end_time?: string | null;
+          custom_start_time?: string | null;
           id?: string;
           is_friday_closed?: boolean;
           is_late?: boolean;
@@ -530,6 +539,8 @@ export type Database = {
           original_staff_id?: string | null;
           shift_code: string;
           shift_date: string;
+          split_group_id?: string | null;
+          split_role?: string | null;
           status?: string;
           updated_at?: string;
         };
@@ -539,6 +550,8 @@ export type Database = {
           assigned_staff_id?: string | null;
           auto_closed_at?: string | null;
           created_at?: string;
+          custom_end_time?: string | null;
+          custom_start_time?: string | null;
           id?: string;
           is_friday_closed?: boolean;
           is_late?: boolean;
@@ -547,6 +560,8 @@ export type Database = {
           original_staff_id?: string | null;
           shift_code?: string;
           shift_date?: string;
+          split_group_id?: string | null;
+          split_role?: string | null;
           status?: string;
           updated_at?: string;
         };

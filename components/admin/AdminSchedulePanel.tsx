@@ -20,10 +20,12 @@ import {
   isFridayDhakaDate,
 } from '@/features/admin/schedule-helpers';
 import { getDhakaShopWeekRange } from '@/features/ledger';
-import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
+import { SHOP_TIMEZONE } from '@/lib/constants';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import { cn } from '@/lib/utils';
 import type { ShiftCode } from '@/types';
 import type { Database } from '@/types/database';
+import { AdminSplitShiftCard } from './AdminSplitShiftCard';
 
 type ScheduleRow = Database['public']['Tables']['schedule']['Row'];
 
@@ -224,9 +226,11 @@ export function AdminSchedulePanel({
 
   const renderSlotCard = (dateKey: string, code: ShiftCode) => {
     const existing = slotLookup.get(`${dateKey}|${code}`);
-    const win = SHIFT_WINDOWS[code];
+    const win = resolveScheduleSlotWindow(existing ?? { shift_code: code });
     const assignedId = existing?.assigned_staff_id ?? '';
-    const isLockedLive = existing ? existing.status !== 'scheduled' : false;
+    const isLockedLive = existing
+      ? existing.status !== 'scheduled' || Boolean(existing.split_group_id)
+      : false;
     const isSaving = savingKey === `${dateKey}|${code}`;
 
     return (
@@ -252,29 +256,43 @@ export function AdminSchedulePanel({
           brushStaffId !== undefined && !isLockedLive && 'cursor-pointer hover:border-[#FFB347]',
           draggedStaffId !== null && !isLockedLive
             ? 'border-dashed border-[#FF6A1A]/75 bg-[#FF6A1A]/10'
-            : 'border-white/[0.08] bg-white/[0.03]',
+            : win.isAbsentCovered
+              ? 'border-amber-500/25 bg-amber-950/15'
+              : win.isCustomSplit
+                ? 'border-[#FF6A1A]/35 bg-[#FF6A1A]/10'
+                : 'border-white/[0.08] bg-white/[0.03]',
           isSaving && 'opacity-60',
         )}
       >
         <div className="flex items-center justify-between gap-1 text-[10px]">
           <span className="font-mono font-bold text-[#FFB347]">
-            Shift {code} ({win.startTime}–{win.endTime})
+            Shift {code} (
+            {win.isAbsentCovered ? 'Absent Covered' : `${win.startTime}–${win.endTime}`})
           </span>
-          {existing && (
-            <Badge
-              variant={
-                existing.status === 'on_duty'
-                  ? 'on_duty'
-                  : existing.status === 'arrived'
+          <div className="flex items-center gap-1">
+            {win.isCustomSplit && !win.isAbsentCovered && (
+              <Badge variant="gold" className="px-1.5 py-0 text-[9px]">
+                Split
+              </Badge>
+            )}
+            {existing && (
+              <Badge
+                variant={
+                  win.isAbsentCovered
                     ? 'waiting'
-                    : existing.status === 'handed_over' || existing.status === 'closed'
-                      ? 'approved'
-                      : 'neutral'
-              }
-            >
-              {existing.status.replace('_', ' ')}
-            </Badge>
-          )}
+                    : existing.status === 'on_duty'
+                      ? 'on_duty'
+                      : existing.status === 'arrived'
+                        ? 'waiting'
+                        : existing.status === 'handed_over' || existing.status === 'closed'
+                          ? 'approved'
+                          : 'neutral'
+                }
+              >
+                {win.isAbsentCovered ? 'covered' : existing.status.replace('_', ' ')}
+              </Badge>
+            )}
+          </div>
         </div>
 
         <select
@@ -566,6 +584,14 @@ export function AdminSchedulePanel({
           )}
         </GlassCard>
       )}
+
+      {/* Automated 2-Staff Split Absent Cover */}
+      <AdminSplitShiftCard
+        schedule={schedule}
+        staffRoster={staffRoster}
+        todayDhaka={todayDhaka}
+        onRefresh={onRefresh}
+      />
 
       {/* Bulk Assign Toolbar */}
       <GlassCard variant="default" className="space-y-4">

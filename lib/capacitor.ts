@@ -3,8 +3,7 @@
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { LocalNotifications, type ScheduleOptions } from '@capacitor/local-notifications';
 import { SplashScreen } from '@capacitor/splash-screen';
-import { SHIFT_WINDOWS } from '@/lib/constants';
-import type { ShiftCode } from '@/types';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import type { Database } from '@/types/database';
 
 type ScheduleRow = Database['public']['Tables']['schedule']['Row'];
@@ -173,11 +172,13 @@ export async function syncShiftLocalReminders(
     const notifications = schedule
       .filter(
         (row) =>
-          row.assigned_staff_id === staffId && !row.is_friday_closed && row.status === 'scheduled',
+          row.assigned_staff_id === staffId &&
+          !row.is_friday_closed &&
+          row.status === 'scheduled' &&
+          row.split_role !== 'absent_covered',
       )
       .flatMap((row) => {
-        const win = SHIFT_WINDOWS[row.shift_code as ShiftCode];
-        if (!win) return [];
+        const win = resolveScheduleSlotWindow(row);
         const startMs = Date.parse(`${row.shift_date}T${win.startTime}:00+06:00`);
         const triggerMs = startMs - 15 * 60 * 1000;
         if (!Number.isFinite(triggerMs) || triggerMs <= nowMs + 15_000 || triggerMs > horizonMs) {

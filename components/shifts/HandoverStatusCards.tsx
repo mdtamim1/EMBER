@@ -12,7 +12,8 @@ import {
   useToast,
 } from '@/components/ui';
 import { evaluateWaitingHandoverStatus } from '@/features/shifts/engine';
-import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
+import { SHOP_TIMEZONE } from '@/lib/constants';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import { triggerHaptic } from '@/lib/haptics';
 import { getInitials } from '@/lib/utils';
 import type { ShiftCode } from '@/types';
@@ -51,6 +52,8 @@ interface LiveDutyTimerCardProps {
   actualStartAtIso: string;
   isLate: boolean;
   lateMinutes: number;
+  customStartTime?: string | null;
+  customEndTime?: string | null;
 }
 
 export function LiveDutyTimerCard({
@@ -59,14 +62,20 @@ export function LiveDutyTimerCard({
   actualStartAtIso,
   isLate,
   lateMinutes,
+  customStartTime,
+  customEndTime,
 }: LiveDutyTimerCardProps) {
   const nowMs = useLiveNowMs();
-  const shiftWindow = SHIFT_WINDOWS[shiftCode];
+  const shiftWindow = resolveScheduleSlotWindow({
+    shift_code: shiftCode,
+    custom_start_time: customStartTime,
+    custom_end_time: customEndTime,
+  });
   const startMs = Date.parse(actualStartAtIso);
   const boundaryEndMs = Date.parse(`${shiftDate}T${shiftWindow.endTime}:00+06:00`);
 
   const elapsedSeconds = nowMs !== null ? Math.max(0, Math.floor((nowMs - startMs) / 1000)) : 0;
-  const scheduledWindowSeconds = Math.max(1, shiftWindow.durationHours * 3600);
+  const scheduledWindowSeconds = Math.max(60, shiftWindow.durationMinutes * 60);
   const remainingSeconds =
     nowMs !== null ? Math.floor((boundaryEndMs - nowMs) / 1000) : scheduledWindowSeconds;
   const isPastBoundary = nowMs !== null && nowMs > boundaryEndMs;

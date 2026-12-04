@@ -173,7 +173,9 @@ export async function runPreShiftReminderScheduler(
       .maybeSingle(),
     db
       .from('schedule')
-      .select('id, shift_date, shift_code, assigned_staff_id, status, is_friday_closed')
+      .select(
+        'id, shift_date, shift_code, assigned_staff_id, status, is_friday_closed, custom_start_time, custom_end_time, split_role',
+      )
       .gte('shift_date', todayDhaka)
       .lte('shift_date', tomorrowDhaka)
       .eq('status', 'scheduled')
@@ -202,6 +204,9 @@ export async function runPreShiftReminderScheduler(
       assignedStaffId: s.assigned_staff_id,
       status: s.status,
       isFridayClosed: s.is_friday_closed,
+      customStartTime: s.custom_start_time,
+      customEndTime: s.custom_end_time,
+      splitRole: s.split_role,
     })),
     existingReminderKeys: existingKeys,
     reminderMinutes,
@@ -235,6 +240,8 @@ export async function runPreShiftReminderScheduler(
       shiftDate: reminder.shiftDate,
       reminderMinutes,
       voiceTemplate,
+      customStartTime: reminder.customStartTime,
+      customEndTime: reminder.customEndTime,
     });
 
     const dispatched = await dispatchNotificationWithPush({

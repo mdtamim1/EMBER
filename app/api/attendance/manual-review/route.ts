@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { hasSupabaseServiceKey } from '@/lib/env';
 import { evaluateShopGeofence } from '@/lib/geofence';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { resolveCheckInTargetSlot } from '@/lib/shift-windows';
 import { loadShopBiometricSettings, uploadPrivateFaceCapture } from '@/server/attendance-service';
 import { requireApiAuth } from '@/server/auth';
 import { consumeRateLimit } from '@/server/security';
-import { getCurrentShift, isShopOpen, toDhakaDateKey } from '@/server/time';
+import { getCurrentShift, getDhakaMinutesOfDay, isShopOpen, toDhakaDateKey } from '@/server/time';
 
 const manualReviewSchema = z.object({
   photoDataUrl: z.string().min(64),
@@ -112,8 +113,12 @@ export async function POST(request: Request) {
     .order('shift_code', { ascending: true });
 
   const currentShift = getCurrentShift(serverNow);
-  const targetSchedule =
-    todayRows?.find((r) => r.shift_code === currentShift) ?? todayRows?.[0] ?? null;
+  const targetSchedule = resolveCheckInTargetSlot(
+    todayRows ?? [],
+    staffId,
+    getDhakaMinutesOfDay(serverNow),
+    currentShift,
+  );
 
   if (!targetSchedule) {
     return NextResponse.json(

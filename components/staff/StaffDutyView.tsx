@@ -5,9 +5,9 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { ArrowLeftRight, CalendarClock, CalendarDays, CalendarRange, Lock } from 'lucide-react';
 import { Badge, GlassCard, GlowButton } from '@/components/ui';
 import { getDhakaShopWeekRange } from '@/features/ledger';
-import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
+import { SHOP_TIMEZONE } from '@/lib/constants';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import { cn } from '@/lib/utils';
-import type { ShiftCode } from '@/types';
 import type { Database } from '@/types/database';
 
 type ScheduleRow = Database['public']['Tables']['schedule']['Row'];
@@ -131,16 +131,18 @@ export function StaffDutyView({
                 ? (namesById.get(slot.assigned_staff_id)?.split(' ')[0] ?? 'Staff')
                 : 'Open';
               const isMine = slot.assigned_staff_id === userId;
-              const win = SHIFT_WINDOWS[slot.shift_code as ShiftCode];
+              const win = resolveScheduleSlotWindow(slot);
 
               return (
                 <div
                   key={slot.id}
                   className={cn(
                     'rounded-lg border px-2.5 py-2',
-                    isMine
-                      ? 'border-[#FF6A1A]/55 bg-[#FF6A1A]/14'
-                      : 'border-white/[0.06] bg-white/[0.02]',
+                    win.isAbsentCovered
+                      ? 'border-amber-500/30 bg-amber-950/15'
+                      : isMine
+                        ? 'border-[#FF6A1A]/55 bg-[#FF6A1A]/14'
+                        : 'border-white/[0.06] bg-white/[0.02]',
                   )}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -148,15 +150,16 @@ export function StaffDutyView({
                       Shift {slot.shift_code}
                     </span>
                     <span className="font-mono text-[10px] text-[#9B8A82]">
-                      {win.startTime}–{win.endTime}
+                      {win.isAbsentCovered ? 'Absent Covered' : `${win.startTime}–${win.endTime}`}
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-xs font-semibold text-[#FFF7F2]">
                     {firstName} {isMine ? '(You)' : ''}
                   </p>
                   <p className="mt-0.5 font-mono text-[10px] text-[#D7C7BF]">
-                    {slot.status.replace('_', ' ')}
-                    {slot.late_minutes > 0 ? ` (+${slot.late_minutes}m late)` : ''}
+                    {win.isAbsentCovered
+                      ? 'split covered (0h)'
+                      : `${slot.status.replace('_', ' ')}${slot.late_minutes > 0 ? ` (+${slot.late_minutes}m late)` : ''}`}
                   </p>
                   {slot.actual_start_at && (
                     <p className="mt-0.5 font-mono text-[10px] text-[#9B8A82]">

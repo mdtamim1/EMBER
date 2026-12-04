@@ -43,6 +43,7 @@ import {
 import type { MonthlyAccountingReport } from '@/features/reports';
 import { formatBdt } from '@/features/settlement';
 import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
 import { cn, getInitials } from '@/lib/utils';
 import type { ShopBiometricSettings } from '@/server/attendance-service';
@@ -801,6 +802,7 @@ export function AdminPortalClient({
                               const staff = slot.assigned_staff_id
                                 ? userMap.get(slot.assigned_staff_id)
                                 : null;
+                              const win = resolveScheduleSlotWindow(slot);
                               return (
                                 <div
                                   key={slot.id}
@@ -809,14 +811,18 @@ export function AdminPortalClient({
                                   <div className="flex items-center justify-between text-[10px]">
                                     <span className="font-mono font-bold text-[#FFB347]">
                                       {slot.shift_code}
+                                      {win.isCustomSplit && !win.isAbsentCovered
+                                        ? ` (${win.startTime}–${win.endTime})`
+                                        : ''}
                                     </span>
                                     <span className="truncate text-[#D7C7BF]">
                                       {staff ? staff.name.split(' ')[0] : 'Open'}
                                     </span>
                                   </div>
                                   <p className="mt-0.5 truncate font-mono text-[9px] text-[#9B8A82]">
-                                    {slot.status.replace('_', ' ')}
-                                    {slot.late_minutes > 0 ? ` +${slot.late_minutes}m` : ''}
+                                    {win.isAbsentCovered
+                                      ? 'absent covered'
+                                      : `${slot.status.replace('_', ' ')}${slot.late_minutes > 0 ? ` +${slot.late_minutes}m` : ''}`}
                                   </p>
                                 </div>
                               );

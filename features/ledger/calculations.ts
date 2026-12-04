@@ -1,4 +1,5 @@
 import { SHIFT_WINDOWS } from '@/lib/constants';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import type { ShiftCode } from '@/types';
 
 export interface DutyScheduleLike {
@@ -12,6 +13,9 @@ export interface DutyScheduleLike {
   actual_end_at: string | null;
   is_late: boolean;
   late_minutes: number;
+  custom_start_time?: string | null;
+  custom_end_time?: string | null;
+  split_role?: string | null;
 }
 
 export interface LedgerEntryLike {
@@ -30,6 +34,10 @@ export interface DutyShiftWorkLog {
   shiftDate: string;
   shiftCode: ShiftCode;
   status: string;
+  startTime: string;
+  endTime: string;
+  isCustomSplit: boolean;
+  isAbsentCovered: boolean;
   workedMinutes: number;
   overtimeMinutes: number;
   isLate: boolean;
@@ -105,19 +113,16 @@ export function getDhakaShopWeekRange(dateKey: string): { start: string; end: st
   return { start, end };
 }
 
-function getScheduledWindowMs(
-  shiftDate: string,
-  shiftCode: ShiftCode,
-): {
+function getScheduledWindowMs(row: DutyScheduleLike): {
   startMs: number;
   endMs: number;
   closingMs: number;
 } {
-  const win = SHIFT_WINDOWS[shiftCode];
+  const win = resolveScheduleSlotWindow(row);
   return {
-    startMs: Date.parse(`${shiftDate}T${win.startTime}:00+06:00`),
-    endMs: Date.parse(`${shiftDate}T${win.endTime}:00+06:00`),
-    closingMs: Date.parse(`${shiftDate}T22:00:00+06:00`),
+    startMs: Date.parse(`${row.shift_date}T${win.startTime}:00+06:00`),
+    endMs: Date.parse(`${row.shift_date}T${win.endTime}:00+06:00`),
+    closingMs: Date.parse(`${row.shift_date}T22:00:00+06:00`),
   };
 }
 
@@ -125,20 +130,15 @@ export function computeShiftWorkedMinutes(
   row: DutyScheduleLike,
   nowMs: number,
 ): { workedMinutes: number; overtimeMinutes: number } {
-  if (row.is_friday_closed || row.status === 'friday_closed') {
+  if (
+    row.is_friday_closed ||
+    row.status === 'friday_closed' ||
+    row.split_role === 'absent_covered'
+  ) {
     return { workedMinutes: 0, overtimeMinutes: 0 };
   }
 
-  const code = (
-    row.shift_code === 'A' || row.shift_code === 'B' || row.shift_code === 'C'
-      ? row.shift_code
-      : 'A'
-  ) as ShiftCode;
-  const {
-    startMs: schedStartMs,
-    endMs: schedEndMs,
-    closingMs,
-  } = getScheduledWindowMs(row.shift_date, code);
+  const { startMs: schedStartMs, endMs: schedEndMs, closingMs } = getScheduledWindowMs(row);
 
   if (row.status === 'handed_over' || row.status === 'closed') {
     const startMs = row.actual_start_at ? Date.parse(row.actual_start_at) : schedStartMs;
@@ -203,10 +203,14 @@ export function computeStaffDutyHours(params: {
       weekMinutes += workedMinutes;
     }
     if (row.shift_date.startsWith(monthPrefix)) {
+      const slotWindow = resolveScheduleSlotWindow(row);
+      const isAbsentCovered = slotWindow.isAbsentCovered;
       monthMinutes += workedMinutes;
-      monthScheduledMinutes += SHIFT_WINDOWS[code].durationHours * 60;
+      monthScheduledMinutes += isAbsentCovered
+        ? SHIFT_WINDOWS[code].durationHours * 60
+        : slotWindow.durationMinutes;
       monthOvertimeMinutes += overtimeMinutes;
-      if (row.status === 'handed_over' || row.status === 'closed') {
+      if (!isAbsentCovered && (row.status === 'handed_over' || row.status === 'closed')) {
         shiftsCompletedMonth += 1;
       }
       if (row.is_late || row.late_minutes > 0) {
@@ -218,7 +222,11 @@ export function computeStaffDutyHours(params: {
         scheduleId: row.id,
         shiftDate: row.shift_date,
         shiftCode: code,
-        status: row.status,
+        status: isAbsentCovered ? 'absent_covered' : row.status,
+        startTime: slotWindow.startTime,
+        endTime: slotWindow.endTime,
+        isCustomSplit: slotWindow.isCustomSplit,
+        isAbsentCovered,
         workedMinutes,
         overtimeMinutes,
         isLate: row.is_late,

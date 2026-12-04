@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   evaluateAutoCloseAtClosing,
@@ -7,8 +8,11 @@ import {
   resolveHandoverApproval,
   type EngineScheduleSlot,
 } from '@/features/shifts/engine';
+import { validateSplitCoverSetup } from '@/features/shifts/split';
 import { formatInTimeZone } from 'date-fns-tz';
 import { SHOP_TIMEZONE } from '@/lib/constants';
+import { findOutgoingSlotForIncoming } from '@/lib/shift-windows';
+import { formatMinutesAsDuration } from '@/lib/utils';
 import { dispatchNotificationWithPush } from '@/server/notifications';
 import { assertDatesUnlocked } from '@/server/reports';
 import type { ShiftCode, ShiftLifecycleStatus } from '@/types';
@@ -26,6 +30,9 @@ export function toEngineSlot(row: ScheduleRow): EngineScheduleSlot {
     isFridayClosed: row.is_friday_closed,
     actualStartAt: row.actual_start_at ? new Date(row.actual_start_at) : null,
     actualEndAt: row.actual_end_at ? new Date(row.actual_end_at) : null,
+    customStartTime: row.custom_start_time,
+    customEndTime: row.custom_end_time,
+    splitRole: row.split_role,
   };
 }
 
@@ -80,8 +87,6 @@ export async function executeHandoverResolution(params: {
     return { ok: false as const, status: lockCheck.status, error: lockCheck.error };
   }
 
-  const prevShiftCode =
-    incomingRow.shift_code === 'B' ? 'A' : incomingRow.shift_code === 'C' ? 'B' : null;
   let outgoingRow: ScheduleRow | null = null;
 
   if (handover.outgoing_schedule_id) {
@@ -91,14 +96,12 @@ export async function executeHandoverResolution(params: {
       .eq('id', handover.outgoing_schedule_id)
       .maybeSingle();
     outgoingRow = data;
-  } else if (prevShiftCode) {
-    const { data } = await db
+  } else if (incomingRow.shift_code === 'B' || incomingRow.shift_code === 'C') {
+    const { data: dayRows } = await db
       .from('schedule')
       .select('*')
-      .eq('shift_date', incomingRow.shift_date)
-      .eq('shift_code', prevShiftCode)
-      .maybeSingle();
-    outgoingRow = data;
+      .eq('shift_date', incomingRow.shift_date);
+    outgoingRow = findOutgoingSlotForIncoming(dayRows ?? [], incomingRow.shift_code as ShiftCode);
   }
 
   if (!outgoingRow) {
@@ -457,9 +460,8 @@ export async function applyVerifiedCheckInShiftState(params: {
     };
   }
 
-  // Shift B or Shift C
-  const prevShiftCode = shiftCode === 'B' ? 'A' : 'B';
-  const outgoingRow = allTodaySchedules.find((r) => r.shift_code === prevShiftCode) ?? null;
+  // Shift B or Shift C (on a Split Cover day where B is absent_covered, C pairs directly with A)
+  const outgoingRow = findOutgoingSlotForIncoming(allTodaySchedules, shiftCode);
   const incomingEval = evaluateIncomingCheckIn(
     targetSlot,
     outgoingRow ? toEngineSlot(outgoingRow) : null,
@@ -604,4 +606,356 @@ export async function applyVerifiedCheckInShiftState(params: {
     isLate: incomingEval.isLate,
     lateMinutes: incomingEval.lateMinutes,
   };
+}
+
+export async function applySplitShiftCoverAction(params: {
+  db: SupabaseClient<Database>;
+  adminId: string;
+  shiftDate: string;
+  absentStaffId: string;
+  morningStaffId: string;
+  eveningStaffId: string;
+  splitTime: string;
+}) {
+  const { db, adminId, shiftDate, absentStaffId, morningStaffId, eveningStaffId, splitTime } =
+    params;
+
+  const lockCheck = await assertDatesUnlocked(db, [shiftDate]);
+  if (!lockCheck.ok) {
+    return { ok: false as const, status: lockCheck.status, error: lockCheck.error };
+  }
+
+  const [{ data: usersData }, { data: existingRows }] = await Promise.all([
+    db
+      .from('users')
+      .select('id, name, role, active')
+      .in('id', [absentStaffId, morningStaffId, eveningStaffId]),
+    db.from('schedule').select('*').eq('shift_date', shiftDate),
+  ]);
+
+  const userMap = new Map((usersData ?? []).map((u) => [u.id, u]));
+  for (const uid of [absentStaffId, morningStaffId, eveningStaffId]) {
+    const member = userMap.get(uid);
+    if (!member || !member.active || member.role !== 'staff') {
+      return {
+        ok: false as const,
+        status: 400,
+        error: 'All 3 selected people must be active shop staff accounts.',
+      };
+    }
+  }
+
+  const slots = existingRows ?? [];
+  const existingSplitGroupIds = Array.from(
+    new Set(slots.map((s) => s.split_group_id).filter((id): id is string => Boolean(id))),
+  );
+
+  let hasSettledExistingLedger = false;
+  if (existingSplitGroupIds.length > 0) {
+    const { data: existingLedger } = await db
+      .from('ledger_entries')
+      .select('id, settled')
+      .in('split_group_id', existingSplitGroupIds);
+    hasSettledExistingLedger = (existingLedger ?? []).some((e) => e.settled);
+  }
+
+  const validation = validateSplitCoverSetup({
+    shiftDate,
+    absentStaffId,
+    morningStaffId,
+    eveningStaffId,
+    splitTime,
+    existingSlots: slots,
+    hasSettledExistingLedger,
+  });
+
+  if (!validation.ok) {
+    return { ok: false as const, status: 400, error: validation.error };
+  }
+
+  const { breakdown } = validation;
+  const nowIso = new Date().toISOString();
+  const splitGroupId = crypto.randomUUID();
+  const absentName = userMap.get(absentStaffId)?.name ?? 'Staff';
+  const morningName = userMap.get(morningStaffId)?.name ?? 'Staff';
+  const eveningName = userMap.get(eveningStaffId)?.name ?? 'Staff';
+  const absentFirst = absentName.split(' ')[0];
+  const morningFirst = morningName.split(' ')[0];
+  const eveningFirst = eveningName.split(' ')[0];
+
+  if (existingSplitGroupIds.length > 0) {
+    await db.from('ledger_entries').delete().in('split_group_id', existingSplitGroupIds);
+  }
+
+  const slotA = slots.find((s) => s.shift_code === 'A');
+  const slotB = slots.find((s) => s.shift_code === 'B');
+  const slotC = slots.find((s) => s.shift_code === 'C');
+
+  const morningExtraLabel = formatMinutesAsDuration(breakdown.morningExtraMinutes);
+  const eveningExtraLabel = formatMinutesAsDuration(breakdown.eveningExtraMinutes);
+
+  const upserts: Database['public']['Tables']['schedule']['Insert'][] = [
+    {
+      shift_date: shiftDate,
+      shift_code: 'A',
+      assigned_staff_id: morningStaffId,
+      original_staff_id: slotA?.original_staff_id ?? morningStaffId,
+      status: slotA?.status === 'on_duty' ? 'on_duty' : 'scheduled',
+      is_friday_closed: false,
+      actual_start_at: slotA?.status === 'on_duty' ? slotA.actual_start_at : null,
+      actual_end_at: null,
+      is_late: slotA?.status === 'on_duty' ? slotA.is_late : false,
+      late_minutes: slotA?.status === 'on_duty' ? slotA.late_minutes : 0,
+      custom_start_time: breakdown.morningStartTime,
+      custom_end_time: breakdown.morningEndTime,
+      split_role: 'morning_cover',
+      split_group_id: splitGroupId,
+      note: `Split cover ${breakdown.morningStartTime}–${breakdown.morningEndTime} (+${morningExtraLabel} of ${absentFirst})`,
+      updated_at: nowIso,
+    },
+    {
+      shift_date: shiftDate,
+      shift_code: 'B',
+      assigned_staff_id: absentStaffId,
+      original_staff_id: slotB?.original_staff_id ?? absentStaffId,
+      status: 'closed',
+      is_friday_closed: false,
+      actual_start_at: null,
+      actual_end_at: null,
+      is_late: false,
+      late_minutes: 0,
+      custom_start_time: null,
+      custom_end_time: null,
+      split_role: 'absent_covered',
+      split_group_id: splitGroupId,
+      note: `Absent · Covered at ${breakdown.splitTime} (${morningFirst} +${morningExtraLabel}, ${eveningFirst} +${eveningExtraLabel})`,
+      updated_at: nowIso,
+    },
+    {
+      shift_date: shiftDate,
+      shift_code: 'C',
+      assigned_staff_id: eveningStaffId,
+      original_staff_id: slotC?.original_staff_id ?? eveningStaffId,
+      status: 'scheduled',
+      is_friday_closed: false,
+      actual_start_at: null,
+      actual_end_at: null,
+      is_late: false,
+      late_minutes: 0,
+      custom_start_time: breakdown.eveningStartTime,
+      custom_end_time: breakdown.eveningEndTime,
+      split_role: 'evening_cover',
+      split_group_id: splitGroupId,
+      note: `Split cover ${breakdown.eveningStartTime}–${breakdown.eveningEndTime} (+${eveningExtraLabel} of ${absentFirst})`,
+      updated_at: nowIso,
+    },
+  ];
+
+  const { data: savedSlots, error: upsertErr } = await db
+    .from('schedule')
+    .upsert(upserts, { onConflict: 'shift_date,shift_code' })
+    .select('id, shift_code');
+
+  if (upsertErr || !savedSlots) {
+    return {
+      ok: false as const,
+      status: 500,
+      error: upsertErr?.message ?? 'Could not save split schedule slots.',
+    };
+  }
+
+  const slotBId = savedSlots.find((r) => r.shift_code === 'B')?.id ?? null;
+
+  await db
+    .from('swap_requests')
+    .update({
+      status: 'cancelled',
+      resolved_by: adminId,
+      admin_action_reason: `Superseded by Split Absent Cover on ${shiftDate}`,
+      responded_at: nowIso,
+    })
+    .eq('shift_date', shiftDate)
+    .eq('status', 'pending');
+
+  const ledgerRows: Database['public']['Tables']['ledger_entries']['Insert'][] = [];
+  if (breakdown.morningExtraMinutes > 0) {
+    ledgerRows.push({
+      from_staff_id: absentStaffId,
+      to_staff_id: morningStaffId,
+      minutes: breakdown.morningExtraMinutes,
+      entry_date: shiftDate,
+      reason: `Split absent cover (${breakdown.morningStartTime}–${breakdown.morningEndTime} · +${morningExtraLabel})`,
+      source: 'swap',
+      schedule_id: slotBId,
+      split_group_id: splitGroupId,
+      created_by: adminId,
+    });
+  }
+  if (breakdown.eveningExtraMinutes > 0) {
+    ledgerRows.push({
+      from_staff_id: absentStaffId,
+      to_staff_id: eveningStaffId,
+      minutes: breakdown.eveningExtraMinutes,
+      entry_date: shiftDate,
+      reason: `Split absent cover (${breakdown.eveningStartTime}–${breakdown.eveningEndTime} · +${eveningExtraLabel})`,
+      source: 'swap',
+      schedule_id: slotBId,
+      split_group_id: splitGroupId,
+      created_by: adminId,
+    });
+  }
+
+  if (ledgerRows.length > 0) {
+    const { error: ledgerErr } = await db.from('ledger_entries').insert(ledgerRows);
+    if (ledgerErr) {
+      return { ok: false as const, status: 500, error: ledgerErr.message };
+    }
+  }
+
+  await db.from('audit_log').insert({
+    actor_id: adminId,
+    action: 'split_shift_cover_applied',
+    entity_type: 'schedule',
+    entity_id: `${shiftDate}:${splitGroupId}`,
+    details: {
+      shiftDate,
+      splitTime: breakdown.splitTime,
+      absentStaffId,
+      morningStaffId,
+      eveningStaffId,
+      morningExtraMinutes: breakdown.morningExtraMinutes,
+      eveningExtraMinutes: breakdown.eveningExtraMinutes,
+    },
+  });
+
+  await db.from('team_activity_feed').insert({
+    actor_id: adminId,
+    actor_name: 'Shop Owner',
+    event_type: 'split_cover',
+    shift_date: shiftDate,
+    shift_code: 'B',
+    summary: `Split cover on ${shiftDate} · Handover at ${breakdown.splitTime}`,
+    detail: `${morningFirst} (${breakdown.morningStartTime}–${breakdown.morningEndTime}, +${morningExtraLabel}) & ${eveningFirst} (${breakdown.eveningStartTime}–${breakdown.eveningEndTime}, +${eveningExtraLabel}) covering ${absentFirst}`,
+    tone: 'ember',
+  });
+
+  await Promise.all([
+    dispatchNotificationWithPush({
+      db,
+      userId: morningStaffId,
+      type: 'schedule_changed',
+      title: `Split Duty · ${shiftDate} (${breakdown.morningStartTime}–${breakdown.morningEndTime})`,
+      body: `You cover ${breakdown.morningStartTime}–${breakdown.morningEndTime} while ${absentFirst} is off (+${morningExtraLabel} owed to you). Handover to ${eveningFirst} at ${breakdown.splitTime}.`,
+      url: '/staff',
+    }),
+    dispatchNotificationWithPush({
+      db,
+      userId: eveningStaffId,
+      type: 'schedule_changed',
+      title: `Split Duty · ${shiftDate} (${breakdown.eveningStartTime}–${breakdown.eveningEndTime})`,
+      body: `Arrive by ${breakdown.eveningStartTime} for handover from ${morningFirst} and close at ${breakdown.eveningEndTime} (+${eveningExtraLabel} owed to you from ${absentFirst}).`,
+      url: '/staff',
+    }),
+    dispatchNotificationWithPush({
+      db,
+      userId: absentStaffId,
+      type: 'schedule_changed',
+      title: `Absent Shift Covered · ${shiftDate}`,
+      body: `${morningFirst} (+${morningExtraLabel}) and ${eveningFirst} (+${eveningExtraLabel}) split your shift on ${shiftDate}.`,
+      url: '/staff?tab=ledger',
+    }),
+  ]);
+
+  return {
+    ok: true as const,
+    splitGroupId,
+    breakdown,
+    ledgerCount: ledgerRows.length,
+  };
+}
+
+export async function clearSplitShiftCoverAction(params: {
+  db: SupabaseClient<Database>;
+  adminId: string;
+  shiftDate: string;
+}) {
+  const { db, adminId, shiftDate } = params;
+  const lockCheck = await assertDatesUnlocked(db, [shiftDate]);
+  if (!lockCheck.ok) {
+    return { ok: false as const, status: lockCheck.status, error: lockCheck.error };
+  }
+
+  const { data: dayRows } = await db.from('schedule').select('*').eq('shift_date', shiftDate);
+  const rows = dayRows ?? [];
+  const groupIds = Array.from(
+    new Set(rows.map((r) => r.split_group_id).filter((id): id is string => Boolean(id))),
+  );
+
+  if (groupIds.length === 0) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: `No active split cover found on ${shiftDate}.`,
+    };
+  }
+
+  const slotA = rows.find((r) => r.shift_code === 'A');
+  const slotC = rows.find((r) => r.shift_code === 'C');
+  if (
+    (slotA && (slotA.status === 'handed_over' || slotA.status === 'closed')) ||
+    (slotC && slotC.status !== 'scheduled')
+  ) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: 'Cannot clear split cover after handover or evening check-in has already begun.',
+    };
+  }
+
+  const { data: linkedLedger } = await db
+    .from('ledger_entries')
+    .select('id, settled')
+    .in('split_group_id', groupIds);
+  if ((linkedLedger ?? []).some((e) => e.settled)) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: 'Cannot clear split cover once its ledger entries have been settled.',
+    };
+  }
+
+  await db.from('ledger_entries').delete().in('split_group_id', groupIds);
+
+  const nowIso = new Date().toISOString();
+  await Promise.all(
+    rows.map((row) =>
+      db
+        .from('schedule')
+        .update({
+          custom_start_time: null,
+          custom_end_time: null,
+          split_role: null,
+          split_group_id: null,
+          note: null,
+          ...(row.shift_code === 'B'
+            ? {
+                status: 'scheduled',
+                assigned_staff_id: row.original_staff_id ?? row.assigned_staff_id,
+              }
+            : {}),
+          updated_at: nowIso,
+        })
+        .eq('id', row.id),
+    ),
+  );
+
+  await db.from('audit_log').insert({
+    actor_id: adminId,
+    action: 'split_shift_cover_cleared',
+    entity_type: 'schedule',
+    entity_id: shiftDate,
+    details: { shiftDate, clearedGroupIds: groupIds },
+  });
+
+  return { ok: true as const, shiftDate };
 }

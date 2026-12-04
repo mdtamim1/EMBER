@@ -89,19 +89,32 @@ export function clampToClosingTime(time: Date): Date {
   return new Date(time.getTime());
 }
 
+const HHMM_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
 /**
  * Returns exact UTC start and end Date instants for a given YYYY-MM-DD and shift code in Asia/Dhaka.
+ * Supports optional split-shift custom HH:MM boundary overrides.
  */
 export function getShiftWindowBounds(
   dateKey: string,
   shiftCode: ShiftCode,
+  overrides?: { customStartTime?: string | null; customEndTime?: string | null },
 ): { start: Date; end: Date } {
   if (!DATE_KEY_PATTERN.test(dateKey)) {
     throw new Error(`Expected YYYY-MM-DD dateKey, received: ${dateKey}`);
   }
   const win = SHIFT_WINDOWS[shiftCode];
+  const startClock =
+    overrides?.customStartTime && HHMM_TIME_PATTERN.test(overrides.customStartTime)
+      ? overrides.customStartTime
+      : win.startTime;
+  const endClock =
+    overrides?.customEndTime && HHMM_TIME_PATTERN.test(overrides.customEndTime)
+      ? overrides.customEndTime
+      : win.endTime;
+
   return {
-    start: fromZonedTime(`${dateKey}T${win.startTime}:00.000`, SHOP_TIMEZONE),
-    end: fromZonedTime(`${dateKey}T${win.endTime}:00.000`, SHOP_TIMEZONE),
+    start: fromZonedTime(`${dateKey}T${startClock}:00.000`, SHOP_TIMEZONE),
+    end: fromZonedTime(`${dateKey}T${endClock}:00.000`, SHOP_TIMEZONE),
   };
 }

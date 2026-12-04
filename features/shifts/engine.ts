@@ -17,6 +17,9 @@ export interface EngineScheduleSlot {
   isFridayClosed: boolean;
   actualStartAt: Date | null;
   actualEndAt: Date | null;
+  customStartTime?: string | null;
+  customEndTime?: string | null;
+  splitRole?: string | null;
 }
 
 export interface ComputedLedgerDraft {
@@ -119,7 +122,10 @@ export function processFirstShiftCheckIn(
   }
 
   const checkInClamped = clampToClosingTime(rawCheckInTime);
-  const { start: scheduledStart } = getShiftWindowBounds(slot.shiftDate, 'A');
+  const { start: scheduledStart } = getShiftWindowBounds(slot.shiftDate, 'A', {
+    customStartTime: slot.customStartTime,
+    customEndTime: slot.customEndTime,
+  });
 
   if (checkInClamped.getTime() <= scheduledStart.getTime()) {
     return {
@@ -163,6 +169,10 @@ export function evaluateIncomingCheckIn(
   const { start: scheduledStart } = getShiftWindowBounds(
     incomingSlot.shiftDate,
     incomingSlot.shiftCode,
+    {
+      customStartTime: incomingSlot.customStartTime,
+      customEndTime: incomingSlot.customEndTime,
+    },
   );
   const lateMinutes = diffWholeMinutes(arrivalTime, scheduledStart);
   const requiresHandoverApproval = Boolean(
@@ -228,6 +238,10 @@ export function resolveHandoverApproval(params: {
   const { start: boundaryTime } = getShiftWindowBounds(
     incomingSlot.shiftDate,
     incomingSlot.shiftCode,
+    {
+      customStartTime: incomingSlot.customStartTime,
+      customEndTime: incomingSlot.customEndTime,
+    },
   );
 
   const prefix = notePrefix ? `${notePrefix}: ` : '';

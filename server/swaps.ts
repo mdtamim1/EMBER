@@ -28,6 +28,9 @@ export function toSwapScheduleSlot(row: ScheduleRow): SwapScheduleSlot {
     originalStaffId: row.original_staff_id,
     status: row.status,
     isFridayClosed: row.is_friday_closed,
+    customStartTime: row.custom_start_time,
+    customEndTime: row.custom_end_time,
+    splitRole: row.split_role,
   };
 }
 
@@ -527,6 +530,14 @@ export async function adminForceAssignSwapAction(params: {
   }
   if (targetSlot.is_friday_closed) {
     return { ok: false as const, status: 400, error: 'Cannot assign staff on closed Fridays.' };
+  }
+  if (targetSlot.split_group_id) {
+    return {
+      ok: false as const,
+      status: 400,
+      error:
+        'This slot is part of a Split Absent Cover. Edit or clear the Split Cover plan in Schedule first.',
+    };
   }
   if (targetSlot.status !== 'scheduled') {
     return {

@@ -141,8 +141,10 @@ export function buildMonthlyAccountingReport(params: {
 
     row.shiftsAssigned += 1;
 
+    const isAbsentCovered = slot.split_role === 'absent_covered';
     const isWorkedStatus =
-      slot.status === 'on_duty' || slot.status === 'handed_over' || slot.status === 'closed';
+      !isAbsentCovered &&
+      (slot.status === 'on_duty' || slot.status === 'handed_over' || slot.status === 'closed');
     if (isWorkedStatus) {
       row.shiftsWorked += 1;
       const { workedMinutes, overtimeMinutes } = computeShiftWorkedMinutes(slot, nowMs);

@@ -1,4 +1,5 @@
 import { SHIFT_WINDOWS } from '@/lib/constants';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import type { ShiftCode } from '@/types';
 
 export interface ReminderScheduleSlot {
@@ -8,6 +9,9 @@ export interface ReminderScheduleSlot {
   assignedStaffId: string | null;
   status: string;
   isFridayClosed: boolean;
+  customStartTime?: string | null;
+  customEndTime?: string | null;
+  splitRole?: string | null;
 }
 
 export interface DueShiftReminder {
@@ -15,6 +19,8 @@ export interface DueShiftReminder {
   staffId: string;
   shiftDate: string;
   shiftCode: ShiftCode;
+  customStartTime?: string | null;
+  customEndTime?: string | null;
   shiftStartAt: Date;
   triggerAt: Date;
   reminderKey: string;
@@ -32,8 +38,15 @@ export function buildShiftReminderKey(
   return `${scheduleId}:${staffId}:${reminderMinutes}`;
 }
 
-export function computeShiftStartAtDhaka(shiftDate: string, shiftCode: ShiftCode): Date {
-  const win = SHIFT_WINDOWS[shiftCode];
+export function computeShiftStartAtDhaka(
+  shiftDate: string,
+  shiftCode: ShiftCode,
+  customStartTime?: string | null,
+): Date {
+  const win = resolveScheduleSlotWindow({
+    shift_code: shiftCode,
+    custom_start_time: customStartTime,
+  });
   return new Date(`${shiftDate}T${win.startTime}:00+06:00`);
 }
 
@@ -54,9 +67,14 @@ export function findDuePreShiftReminders(params: {
 
   for (const slot of slots) {
     if (slot.isFridayClosed || isFridayInDhaka(slot.shiftDate)) continue;
+    if (slot.splitRole === 'absent_covered') continue;
     if (slot.status !== 'scheduled' || !slot.assignedStaffId) continue;
 
-    const shiftStartAt = computeShiftStartAtDhaka(slot.shiftDate, slot.shiftCode);
+    const shiftStartAt = computeShiftStartAtDhaka(
+      slot.shiftDate,
+      slot.shiftCode,
+      slot.customStartTime,
+    );
     const shiftStartMs = shiftStartAt.getTime();
     const triggerAtMs = shiftStartMs - leadMs;
 
@@ -74,6 +92,8 @@ export function findDuePreShiftReminders(params: {
       staffId: slot.assignedStaffId,
       shiftDate: slot.shiftDate,
       shiftCode: slot.shiftCode,
+      customStartTime: slot.customStartTime ?? null,
+      customEndTime: slot.customEndTime ?? null,
       shiftStartAt,
       triggerAt: new Date(triggerAtMs),
       reminderKey,
@@ -89,14 +109,29 @@ export function buildPreShiftReminderCopy(params: {
   shiftDate: string;
   reminderMinutes: number;
   voiceTemplate: string;
+  customStartTime?: string | null;
+  customEndTime?: string | null;
 }): { title: string; body: string; voiceText: string } {
-  const { staffName, shiftCode, shiftDate, reminderMinutes, voiceTemplate } = params;
+  const {
+    staffName,
+    shiftCode,
+    shiftDate,
+    reminderMinutes,
+    voiceTemplate,
+    customStartTime,
+    customEndTime,
+  } = params;
   const firstName = staffName.split(' ')[0] ?? 'Staff';
-  const win = SHIFT_WINDOWS[shiftCode];
+  const resolved = resolveScheduleSlotWindow({
+    shift_code: shiftCode,
+    custom_start_time: customStartTime,
+    custom_end_time: customEndTime,
+  });
+  const baseLabel = SHIFT_WINDOWS[shiftCode].label;
 
   return {
     title: `Shift ${shiftCode} starts in ${reminderMinutes} min`,
-    body: `${firstName}, your ${win.label} (${win.startTime}–${win.endTime} BDT) on ${shiftDate} starts soon.`,
+    body: `${firstName}, your ${resolved.isCustomSplit ? resolved.label : baseLabel} (${resolved.startTime}–${resolved.endTime} BDT) on ${shiftDate} starts soon.`,
     voiceText: `${firstName}, ${voiceTemplate}`,
   };
 }

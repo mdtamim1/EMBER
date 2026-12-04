@@ -45,10 +45,11 @@ import { computeColleagueBalances, computeStaffDutyHours } from '@/features/ledg
 import { buildMonthlyAccountingReport } from '@/features/reports';
 import { formatBdt } from '@/features/settlement';
 import { deliverImmediateNativeNotification, syncShiftLocalReminders } from '@/lib/capacitor';
-import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
+import { SHOP_TIMEZONE } from '@/lib/constants';
 import type { ShopGeofenceConfig } from '@/lib/geofence';
 import { getPendingOfflineQueue, refreshOfflineBootstrapContext } from '@/lib/offline-queue';
 import { syncPendingOfflineCheckIns } from '@/lib/offline-sync';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
 import { formatMinutesAsDuration, getInitials } from '@/lib/utils';
 import type { MoneySettlementWorkspacePayload } from '@/server/settlement';
@@ -145,6 +146,15 @@ function getHeroDutyStatus(
       orbMode: 'on_duty',
       canCheckIn: false,
       ctaLabel: `On Duty · Shift ${primaryShift.shift_code}`,
+    };
+  }
+  if (primaryShift.split_role === 'absent_covered') {
+    return {
+      label: 'Absent · Split Covered',
+      variant: 'neutral',
+      orbMode: 'idle',
+      canCheckIn: false,
+      ctaLabel: 'Shift Covered by Colleagues',
     };
   }
   if (primaryShift.status === 'handed_over' || primaryShift.status === 'closed') {
@@ -378,12 +388,17 @@ export function StaffPortalClient({
   );
   const primaryShift = useMemo(
     () =>
-      todayMyShifts.find((s) => s.status === 'arrived') ??
-      todayMyShifts.find((s) => s.status === 'on_duty') ??
-      todayMyShifts.find((s) => s.status === 'scheduled') ??
+      todayMyShifts.find((s) => s.split_role !== 'absent_covered' && s.status === 'arrived') ??
+      todayMyShifts.find((s) => s.split_role !== 'absent_covered' && s.status === 'on_duty') ??
+      todayMyShifts.find((s) => s.split_role !== 'absent_covered' && s.status === 'scheduled') ??
+      todayMyShifts.find((s) => s.split_role !== 'absent_covered') ??
       todayMyShifts[0] ??
       null,
     [todayMyShifts],
+  );
+  const primaryShiftWindow = useMemo(
+    () => (primaryShift ? resolveScheduleSlotWindow(primaryShift) : null),
+    [primaryShift],
   );
 
   const heroState = getHeroDutyStatus(todayClosed, primaryShift);
@@ -429,10 +444,15 @@ export function StaffPortalClient({
   const eligibleCoverShifts = useMemo(() => {
     const compareMs = liveNowMs ?? Date.parse(`${todayDhaka}T00:00:00+06:00`);
     return schedule.filter((row) => {
-      if (row.assigned_staff_id !== userId || row.is_friday_closed || row.status !== 'scheduled') {
+      if (
+        row.assigned_staff_id !== userId ||
+        row.is_friday_closed ||
+        row.status !== 'scheduled' ||
+        row.split_role
+      ) {
         return false;
       }
-      const win = SHIFT_WINDOWS[row.shift_code as ShiftCode];
+      const win = resolveScheduleSlotWindow(row);
       const shiftStartMs = Date.parse(`${row.shift_date}T${win.startTime}:00+06:00`);
       return shiftStartMs > compareMs;
     });
@@ -574,6 +594,8 @@ export function StaffPortalClient({
                   actualStartAtIso={primaryShift.actual_start_at}
                   isLate={primaryShift.is_late}
                   lateMinutes={primaryShift.late_minutes}
+                  customStartTime={primaryShift.custom_start_time}
+                  customEndTime={primaryShift.custom_end_time}
                 />
               )}
 
@@ -589,11 +611,12 @@ export function StaffPortalClient({
                       {heroState.label}
                     </Badge>
 
-                    {!todayClosed && primaryShift && (
+                    {!todayClosed && primaryShift && primaryShiftWindow && (
                       <Badge variant="ember">
                         Shift {primaryShift.shift_code} ·{' '}
-                        {SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].startTime}–
-                        {SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].endTime} BDT
+                        {primaryShiftWindow.isAbsentCovered
+                          ? 'Absent · Covered'
+                          : `${primaryShiftWindow.startTime}–${primaryShiftWindow.endTime} BDT`}
                       </Badge>
                     )}
 
@@ -612,8 +635,10 @@ export function StaffPortalClient({
                     Salam, {userName.split(' ')[0]}
                   </h2>
                   <p className="mt-1 text-xs text-[#D7C7BF]">
-                    {primaryShift
-                      ? `${SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].label} (${SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].startTime}–${SHIFT_WINDOWS[primaryShift.shift_code as ShiftCode].endTime} BDT)`
+                    {primaryShift && primaryShiftWindow
+                      ? primaryShiftWindow.isAbsentCovered
+                        ? `Absent · Covered (${primaryShift.note ?? 'Split cover logged in Ledger'})`
+                        : `${primaryShiftWindow.label} (${primaryShiftWindow.startTime}–${primaryShiftWindow.endTime} BDT)`
                       : todayClosed
                         ? 'Friday off — shop closed in Asia/Dhaka'
                         : 'Personal Staff Portal · Asia/Dhaka'}

@@ -15,3 +15,16 @@ export {
   type IncomingCheckInResult,
   type WaitingHandoverStatus,
 } from './engine';
+export {
+  SPLIT_BASE_SHIFT_MINUTES,
+  SPLIT_DEFAULT_TIME,
+  SPLIT_MAX_TIME_MINUTES,
+  SPLIT_MIN_TIME_MINUTES,
+  SPLIT_SHOP_CLOSE_MINUTES,
+  SPLIT_SHOP_OPEN_MINUTES,
+  computeSplitShiftBreakdown,
+  validateSplitCoverSetup,
+  type SplitCoverBreakdown,
+  type SplitCoverExistingSlotLike,
+  type SplitCoverValidationResult,
+} from './split';

@@ -11,6 +11,7 @@ import {
 import { hasSupabaseServiceKey } from '@/lib/env';
 import { evaluateShopGeofence } from '@/lib/geofence';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { resolveCheckInTargetSlot } from '@/lib/shift-windows';
 import { loadShopBiometricSettings, uploadPrivateFaceCapture } from '@/server/attendance-service';
 import { requireApiAuth } from '@/server/auth';
 import { deserializeEnrollmentFromStorage } from '@/server/biometrics';
@@ -18,7 +19,7 @@ import { dispatchNotificationWithPush } from '@/server/notifications';
 import { verifyOfflineTimeAnchor } from '@/server/offline-time';
 import { verifyBiometricCaptureFreshness } from '@/server/security';
 import { applyVerifiedCheckInShiftState, runAutoCloseExpiredShifts } from '@/server/shifts';
-import { getCurrentShift, isShopOpen, toDhakaDateKey } from '@/server/time';
+import { getCurrentShift, getDhakaMinutesOfDay, isShopOpen, toDhakaDateKey } from '@/server/time';
 import type { ShiftCode } from '@/types';
 
 const checkInSchema = z.object({
@@ -408,12 +409,12 @@ export async function POST(request: Request) {
 
   const allToday = todayRows ?? [];
   const currentShift = getCurrentShift(effectiveCheckInTime);
-  const mySchedules = allToday.filter((row) => row.assigned_staff_id === staffId);
-  const targetSchedule =
-    mySchedules.find((row) => row.shift_code === currentShift) ??
-    mySchedules.find((row) => row.status === 'scheduled') ??
-    mySchedules[0] ??
-    null;
+  const targetSchedule = resolveCheckInTargetSlot(
+    allToday,
+    staffId,
+    getDhakaMinutesOfDay(effectiveCheckInTime),
+    currentShift,
+  );
 
   if (!targetSchedule) {
     return NextResponse.json(

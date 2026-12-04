@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { formatInTimeZone } from 'date-fns-tz';
 import { ArrowLeftRight, Ban, CheckCircle2, Clock, Gavel, Scale, ShieldAlert } from 'lucide-react';
 import { Badge, EmptyState, GlassCard, GlowButton, useToast } from '@/components/ui';
+import { AdminSplitShiftCard } from './AdminSplitShiftCard';
 import { computeShopPairBalances } from '@/features/admin/schedule-helpers';
 import { resolveEffectiveTargetList } from '@/features/swaps/engine';
 import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
@@ -45,7 +46,11 @@ export function AdminSwapsPanel({
   const eligibleFutureSlots = useMemo(
     () =>
       schedule.filter(
-        (s) => !s.is_friday_closed && s.status === 'scheduled' && s.shift_date >= todayDhaka,
+        (s) =>
+          !s.is_friday_closed &&
+          !s.split_group_id &&
+          s.status === 'scheduled' &&
+          s.shift_date >= todayDhaka,
       ),
     [schedule, todayDhaka],
   );
@@ -294,6 +299,13 @@ export function AdminSwapsPanel({
 
   return (
     <div className="space-y-6">
+      <AdminSplitShiftCard
+        schedule={schedule}
+        staffRoster={staffPool}
+        todayDhaka={todayDhaka}
+        onRefresh={onRefresh}
+      />
+
       <GlassCard variant="ember" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">

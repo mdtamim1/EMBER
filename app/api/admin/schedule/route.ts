@@ -10,6 +10,7 @@ import { getAdminOrSessionClient } from '@/server/attendance-service';
 import { requireApiAuth } from '@/server/auth';
 import { dispatchNotificationWithPush } from '@/server/notifications';
 import { assertDatesUnlocked } from '@/server/reports';
+import { applySplitShiftCoverAction, clearSplitShiftCoverAction } from '@/server/shifts';
 import type { ShiftCode } from '@/types';
 
 const scheduleMutationSchema = z.discriminatedUnion('mode', [
@@ -30,6 +31,21 @@ const scheduleMutationSchema = z.discriminatedUnion('mode', [
     mode: z.literal('copy_week'),
     sourceWeekStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     targetWeekStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  }),
+  z.object({
+    mode: z.literal('split_cover'),
+    shiftDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    absentStaffId: z.string().uuid(),
+    morningStaffId: z.string().uuid(),
+    eveningStaffId: z.string().uuid(),
+    splitTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):([0-5]\d)$/)
+      .default('15:00'),
+  }),
+  z.object({
+    mode: z.literal('clear_split_cover'),
+    shiftDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   }),
 ]);
 
@@ -58,6 +74,34 @@ export async function POST(request: Request) {
   const nowIso = new Date().toISOString();
   const payload = parsed.data;
 
+  if (payload.mode === 'split_cover') {
+    const res = await applySplitShiftCoverAction({
+      db,
+      adminId: auth.session.userId,
+      shiftDate: payload.shiftDate,
+      absentStaffId: payload.absentStaffId,
+      morningStaffId: payload.morningStaffId,
+      eveningStaffId: payload.eveningStaffId,
+      splitTime: payload.splitTime,
+    });
+    if (!res.ok) {
+      return NextResponse.json({ error: res.error }, { status: res.status });
+    }
+    return NextResponse.json({ ...res, mode: 'split_cover' });
+  }
+
+  if (payload.mode === 'clear_split_cover') {
+    const res = await clearSplitShiftCoverAction({
+      db,
+      adminId: auth.session.userId,
+      shiftDate: payload.shiftDate,
+    });
+    if (!res.ok) {
+      return NextResponse.json({ error: res.error }, { status: res.status });
+    }
+    return NextResponse.json({ ...res, mode: 'clear_split_cover' });
+  }
+
   if (payload.mode === 'assign') {
     if (isFridayDhakaDate(payload.shiftDate)) {
       return NextResponse.json(
@@ -73,10 +117,19 @@ export async function POST(request: Request) {
 
     const { data: existing } = await db
       .from('schedule')
-      .select('id, status, original_staff_id')
+      .select('id, status, original_staff_id, split_group_id')
       .eq('shift_date', payload.shiftDate)
       .eq('shift_code', payload.shiftCode)
       .maybeSingle();
+
+    if (existing?.split_group_id) {
+      return NextResponse.json(
+        {
+          error: `Shift ${payload.shiftCode} on ${payload.shiftDate} is part of a Split Absent Cover. Clear or edit the Split Cover first.`,
+        },
+        { status: 400 },
+      );
+    }
 
     if (existing && existing.status !== 'scheduled') {
       return NextResponse.json(
@@ -173,12 +226,15 @@ export async function POST(request: Request) {
 
   const { data: existingTargetSlots } = await db
     .from('schedule')
-    .select('shift_date, shift_code, status')
+    .select('shift_date, shift_code, status, split_group_id')
     .in('shift_date', allDates);
 
   const lockedLiveKeys = new Set(
     (existingTargetSlots ?? [])
-      .filter((s) => s.status !== 'scheduled' && s.status !== 'friday_closed')
+      .filter(
+        (s) =>
+          Boolean(s.split_group_id) || (s.status !== 'scheduled' && s.status !== 'friday_closed'),
+      )
       .map((s) => `${s.shift_date}|${s.shift_code}`),
   );
 

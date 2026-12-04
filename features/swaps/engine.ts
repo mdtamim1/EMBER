@@ -1,4 +1,5 @@
 import { SHIFT_WINDOWS } from '@/lib/constants';
+import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import type { ShiftCode, SwapStatus } from '@/types';
 
 export interface SwapScheduleSlot {
@@ -9,6 +10,9 @@ export interface SwapScheduleSlot {
   originalStaffId: string | null;
   status: string;
   isFridayClosed: boolean;
+  customStartTime?: string | null;
+  customEndTime?: string | null;
+  splitRole?: string | null;
 }
 
 export interface SwapRequestEntity {
@@ -72,8 +76,14 @@ function isFridayInDhaka(dateKey: string): boolean {
 function getSlotTimeBoundsMs(
   shiftDate: string,
   shiftCode: ShiftCode,
+  customStartTime?: string | null,
+  customEndTime?: string | null,
 ): { startMs: number; endMs: number } {
-  const win = SHIFT_WINDOWS[shiftCode];
+  const win = resolveScheduleSlotWindow({
+    shift_code: shiftCode,
+    custom_start_time: customStartTime,
+    custom_end_time: customEndTime,
+  });
   return {
     startMs: Date.parse(`${shiftDate}T${win.startTime}:00+06:00`),
     endMs: Date.parse(`${shiftDate}T${win.endTime}:00+06:00`),
@@ -127,7 +137,12 @@ export function hasScheduleOverlapConflict(params: {
       };
     }
 
-    const slotBounds = getSlotTimeBoundsMs(slot.shiftDate, slot.shiftCode);
+    const slotBounds = getSlotTimeBoundsMs(
+      slot.shiftDate,
+      slot.shiftCode,
+      slot.customStartTime,
+      slot.customEndTime,
+    );
     const overlaps =
       slotBounds.startMs < targetBounds.endMs && targetBounds.startMs < slotBounds.endMs;
     if (overlaps) {
@@ -183,6 +198,15 @@ export function validateSwapCreation(params: {
     return {
       ok: false,
       reason: 'You can only request cover for a shift currently assigned to you.',
+      normalizedTargetStaffId: null,
+      normalizedTargetStaffIds: [],
+    };
+  }
+
+  if (slot.splitRole) {
+    return {
+      ok: false,
+      reason: 'Split absent cover shifts are managed by Admin and cannot be self-swapped.',
       normalizedTargetStaffId: null,
       normalizedTargetStaffIds: [],
     };

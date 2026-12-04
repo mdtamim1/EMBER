@@ -13,7 +13,7 @@ import {
 } from '@/components/ui';
 import type { StaffDutyHoursSummary } from '@/features/ledger';
 import type { StaffMonthlyAccountingRow } from '@/features/reports';
-import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
+import { SHOP_TIMEZONE } from '@/lib/constants';
 import { downloadStaffMonthlyPdf } from '@/lib/pdf/monthly-report-pdf';
 import { formatMinutesAsDuration } from '@/lib/utils';
 
@@ -228,15 +228,19 @@ export function StaffHoursPanel({ summary, monthlyRow }: StaffHoursPanelProps) {
                     )}
                   </div>
                   <p className="mt-0.5 font-mono text-[11px] text-[#9B8A82]">
-                    {log.actualStartAt
-                      ? `${formatInTimeZone(new Date(log.actualStartAt), SHOP_TIMEZONE, 'HH:mm')} BDT`
-                      : `Sched ${SHIFT_WINDOWS[log.shiftCode].startTime}`}{' '}
-                    →{' '}
-                    {log.actualEndAt
-                      ? `${formatInTimeZone(new Date(log.actualEndAt), SHOP_TIMEZONE, 'HH:mm')} BDT`
-                      : log.status === 'on_duty'
-                        ? 'Live'
-                        : SHIFT_WINDOWS[log.shiftCode].endTime}
+                    {log.isAbsentCovered
+                      ? 'Split covered by colleagues'
+                      : `${
+                          log.actualStartAt
+                            ? `${formatInTimeZone(new Date(log.actualStartAt), SHOP_TIMEZONE, 'HH:mm')} BDT`
+                            : `Sched ${log.startTime}`
+                        } → ${
+                          log.actualEndAt
+                            ? `${formatInTimeZone(new Date(log.actualEndAt), SHOP_TIMEZONE, 'HH:mm')} BDT`
+                            : log.status === 'on_duty'
+                              ? 'Live'
+                              : log.endTime
+                        }`}
                   </p>
                 </div>
 
