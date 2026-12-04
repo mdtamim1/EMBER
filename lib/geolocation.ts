@@ -1,0 +1,107 @@
+'use client';
+
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
+import type { DeviceCheckInLocation } from '@/lib/geofence';
+
+export interface LocationErrorInfo {
+  title: string;
+  message: string;
+  tips: string[];
+}
+
+export async function getCurrentDevicePosition(): Promise<DeviceCheckInLocation> {
+  if (typeof window === 'undefined') {
+    throw new Error('Location services require an active device.');
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    const status = await Geolocation.checkPermissions();
+    if (status.location !== 'granted' && status.coarseLocation !== 'granted') {
+      const requested = await Geolocation.requestPermissions();
+      if (requested.location !== 'granted' && requested.coarseLocation !== 'granted') {
+        throw new Error('PERMISSION_DENIED: Location permission was denied.');
+      }
+    }
+
+    const pos = await Geolocation.getCurrentPosition({
+      enableHighAccuracy: true,
+      timeout: 12000,
+      maximumAge: 0,
+    });
+
+    return {
+      latitude: pos.coords.latitude,
+      longitude: pos.coords.longitude,
+      accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined,
+      capturedAtMs: Date.now(),
+    };
+  }
+
+  if (!('geolocation' in navigator)) {
+    throw new Error('UNSUPPORTED: GPS geolocation is unavailable on this device.');
+  }
+
+  return new Promise<DeviceCheckInLocation>((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined,
+          capturedAtMs: Date.now(),
+        });
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          reject(new Error('PERMISSION_DENIED: Location permission denied.'));
+        } else if (err.code === err.POSITION_UNAVAILABLE) {
+          reject(new Error('POSITION_UNAVAILABLE: Turn on device Location / GPS.'));
+        } else {
+          reject(new Error('TIMEOUT: Could not lock onto GPS signal in time.'));
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 0,
+      },
+    );
+  });
+}
+
+export function mapLocationError(err: unknown): LocationErrorInfo {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+
+  if (/PERMISSION_DENIED|denied/i.test(msg)) {
+    return {
+      title: 'Location Permission Required',
+      message:
+        'EMBER must verify you are inside the shop before allowing face attendance check-in.',
+      tips: [
+        'Tap Allow on the device location permission prompt.',
+        'Or enable Location permission in Android App Settings -> EMBER -> Permissions.',
+      ],
+    };
+  }
+
+  if (/POSITION_UNAVAILABLE|location services|disabled|not enabled/i.test(msg)) {
+    return {
+      title: 'Turn On Device GPS',
+      message: 'Your phone Location / GPS is turned off right now.',
+      tips: [
+        'Swipe down Quick Settings on your phone and turn ON Location (GPS).',
+        'Once Location is active, tap Re-check Location below.',
+      ],
+    };
+  }
+
+  return {
+    title: 'Unable to Confirm Shop Location',
+    message: 'Could not lock a clean GPS signal inside the shop yet.',
+    tips: [
+      'Ensure Wi-Fi & GPS are turned ON for accurate indoor positioning.',
+      'Step slightly closer to the shop entrance or window and tap Re-check Location.',
+    ],
+  };
+}

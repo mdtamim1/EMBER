@@ -5,6 +5,7 @@ import {
   EMBEDDING_DIMENSION,
 } from '@/features/attendance/biometrics';
 import { hasSupabaseServiceKey } from '@/lib/env';
+import { evaluateShopGeofence } from '@/lib/geofence';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { loadShopBiometricSettings, uploadPrivateFaceCapture } from '@/server/attendance-service';
 import { requireApiAuth } from '@/server/auth';
@@ -27,6 +28,14 @@ const checkInSchema = z.object({
     sampleFrames: z.number().int().min(1),
     durationMs: z.number().min(0),
   }),
+  location: z
+    .object({
+      latitude: z.number().finite(),
+      longitude: z.number().finite(),
+      accuracyMeters: z.number().finite().min(0).optional(),
+      capturedAtMs: z.number().finite().optional(),
+    })
+    .optional(),
 });
 
 const RETRY_TIPS = [
@@ -81,6 +90,43 @@ export async function POST(request: Request) {
   const admin = createAdminClient();
   const staffId = auth.session.userId;
   const settings = await loadShopBiometricSettings(admin);
+
+  // 0. Mandatory Shop Map Geofence Enforcement (blocks check-in outside pinned shop area)
+  const geofenceCheck = evaluateShopGeofence(settings, parsed.data.location, serverNow.getTime());
+  if (!geofenceCheck.allowed) {
+    await admin.from('face_scan_attempts').insert({
+      staff_id: staffId,
+      liveness_passed: false,
+      result: geofenceCheck.code === 'OUTSIDE_GEOFENCE' ? 'outside_geofence' : 'liveness_failed',
+      liveness_reason: geofenceCheck.reason ?? 'Shop geofence check failed',
+      client_meta: {
+        geofenceCode: geofenceCheck.code ?? 'OUTSIDE_GEOFENCE',
+        distanceMeters: geofenceCheck.distanceMeters ?? null,
+        maxRadiusMeters: settings.shopRadiusMeters,
+        ...(parsed.data.location ?? {}),
+      },
+    });
+
+    return NextResponse.json(
+      {
+        matched: false,
+        outsideGeofence: true,
+        geofenceCode: geofenceCheck.code,
+        distanceMeters: geofenceCheck.distanceMeters ?? null,
+        maxRadiusMeters: settings.shopRadiusMeters,
+        failedCount: 0,
+        canRequestManualReview: false,
+        error:
+          geofenceCheck.reason ??
+          'Attendance check-in is only allowed inside the selected shop location.',
+        tips: [
+          `Stand inside ${settings.shopLocationLabel || 'your shop'} (within ${settings.shopRadiusMeters}m) and tap Retry.`,
+          'Keep device Location / GPS turned ON with High Accuracy.',
+        ],
+      },
+      { status: 403 },
+    );
+  }
 
   // 1. Rate-limit check over recent failed attempts
   const rateWindowIso = new Date(
@@ -387,6 +433,14 @@ export async function POST(request: Request) {
         match_score: comparison.score,
         status: 'pending',
         is_manual_review: false,
+        ...(parsed.data.location
+          ? {
+              checkin_latitude: parsed.data.location.latitude,
+              checkin_longitude: parsed.data.location.longitude,
+              checkin_accuracy_meters: parsed.data.location.accuracyMeters ?? null,
+              checkin_distance_meters: geofenceCheck.distanceMeters ?? null,
+            }
+          : {}),
       })
       .select('*')
       .single();
@@ -418,6 +472,9 @@ export async function POST(request: Request) {
         ...livenessProof,
         ...(captureNonce ? { captureNonce } : {}),
         ...(capturedAtMs !== undefined ? { capturedAtMs } : {}),
+        ...(geofenceCheck.distanceMeters !== undefined
+          ? { distanceMeters: geofenceCheck.distanceMeters }
+          : {}),
       },
     });
 
@@ -430,6 +487,7 @@ export async function POST(request: Request) {
       checkInTime: createdAttendance.check_in_time,
       matchScore: comparison.score,
       threshold: settings.faceMatchThreshold,
+      distanceMeters: geofenceCheck.distanceMeters ?? null,
       photoSignedUrl: signedUrl,
       waitingForHandover: shiftOutcome.waitingForHandover,
       isLate: shiftOutcome.isLate,

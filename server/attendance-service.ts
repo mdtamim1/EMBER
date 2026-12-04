@@ -16,6 +16,11 @@ export interface ShopBiometricSettings {
   voiceReminderText: string;
   shopOpenTime: string;
   shopCloseTime: string;
+  geofenceEnabled: boolean;
+  shopLatitude: number | null;
+  shopLongitude: number | null;
+  shopRadiusMeters: number;
+  shopLocationLabel: string;
 }
 
 export async function getAdminOrSessionClient(): Promise<SupabaseClient<Database>> {
@@ -49,6 +54,11 @@ export async function loadShopBiometricSettings(
       'Apnar duty 15 minute por shuru hobe, dokane ashar jonno ready hon',
     shopOpenTime: data?.shop_open_time ?? '07:00',
     shopCloseTime: data?.shop_close_time ?? '22:00',
+    geofenceEnabled: Boolean(data?.geofence_enabled),
+    shopLatitude: typeof data?.shop_latitude === 'number' ? data.shop_latitude : null,
+    shopLongitude: typeof data?.shop_longitude === 'number' ? data.shop_longitude : null,
+    shopRadiusMeters: data?.shop_radius_meters ?? 50,
+    shopLocationLabel: data?.shop_location_label ?? '',
   };
 }
 

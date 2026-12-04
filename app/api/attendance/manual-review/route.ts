@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { hasSupabaseServiceKey } from '@/lib/env';
+import { evaluateShopGeofence } from '@/lib/geofence';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { loadShopBiometricSettings, uploadPrivateFaceCapture } from '@/server/attendance-service';
 import { requireApiAuth } from '@/server/auth';
@@ -10,6 +11,14 @@ import { getCurrentShift, isShopOpen, toDhakaDateKey } from '@/server/time';
 const manualReviewSchema = z.object({
   photoDataUrl: z.string().min(64),
   note: z.string().max(300).optional(),
+  location: z
+    .object({
+      latitude: z.number().finite(),
+      longitude: z.number().finite(),
+      accuracyMeters: z.number().finite().min(0).optional(),
+      capturedAtMs: z.number().finite().optional(),
+    })
+    .optional(),
 });
 
 export async function POST(request: Request) {
@@ -60,6 +69,20 @@ export async function POST(request: Request) {
   const admin = createAdminClient();
   const staffId = auth.session.userId;
   const settings = await loadShopBiometricSettings(admin);
+
+  const geofenceCheck = evaluateShopGeofence(settings, parsed.data.location, serverNow.getTime());
+  if (!geofenceCheck.allowed) {
+    return NextResponse.json(
+      {
+        outsideGeofence: true,
+        error:
+          geofenceCheck.reason ??
+          'Manual attendance review is only accepted from inside the pinned shop area.',
+      },
+      { status: 403 },
+    );
+  }
+
   const windowIso = new Date(serverNow.getTime() - 45 * 60_000).toISOString();
 
   const { count: failedCount } = await admin
@@ -116,6 +139,14 @@ export async function POST(request: Request) {
         match_score: null,
         status: 'pending',
         is_manual_review: true,
+        ...(parsed.data.location
+          ? {
+              checkin_latitude: parsed.data.location.latitude,
+              checkin_longitude: parsed.data.location.longitude,
+              checkin_accuracy_meters: parsed.data.location.accuracyMeters ?? null,
+              checkin_distance_meters: geofenceCheck.distanceMeters ?? null,
+            }
+          : {}),
         notes:
           parsed.data.note?.trim() ||
           `Manual review requested after ${failedCount} failed automated scans`,

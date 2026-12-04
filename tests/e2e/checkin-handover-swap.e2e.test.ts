@@ -111,6 +111,11 @@ function createStatefulMockSupabase() {
         voice_reminder_text: 'Shift starting soon',
         shop_open_time: '07:00',
         shop_close_time: '22:00',
+        geofence_enabled: true,
+        shop_latitude: 23.7465,
+        shop_longitude: 90.376,
+        shop_radius_meters: 50,
+        shop_location_label: 'EMBER Shop',
       },
     ],
     schedule: [
@@ -446,12 +451,19 @@ describe('EMBER End-to-End API Workflows (Check-In, Handover, Swap, Privacy)', (
     const { POST: handoverApprovePost } = await import('@/app/api/handovers/approve/route');
 
     const freshNonce = crypto.randomUUID();
+    const insideShopLocation = {
+      latitude: 23.7466,
+      longitude: 90.37605,
+      accuracyMeters: 12,
+      capturedAtMs: Date.now(),
+    };
     const scanPayload = {
       embedding: validEmbedding,
       photoDataUrl: validPhoto,
       captureNonce: freshNonce,
       capturedAtMs: Date.now(),
       livenessProof: validLiveness,
+      location: insideShopLocation,
     };
 
     // 1. Staff A without consent is blocked cleanly (403)
@@ -473,6 +485,46 @@ describe('EMBER End-to-End API Workflows (Check-In, Handover, Swap, Privacy)', (
     );
     expect(consentRes.status).toBe(200);
 
+    // 2b. Outside shop boundary or missing GPS location is strictly blocked (403)
+    const missingGpsRes = await checkInPost(
+      new Request('https://ember.local/api/attendance/check-in', {
+        method: 'POST',
+        body: JSON.stringify({
+          embedding: validEmbedding,
+          photoDataUrl: validPhoto,
+          captureNonce: crypto.randomUUID(),
+          capturedAtMs: Date.now(),
+          livenessProof: validLiveness,
+        }),
+      }),
+    );
+    expect(missingGpsRes.status).toBe(403);
+    expect((await missingGpsRes.json()).outsideGeofence).toBe(true);
+
+    const outsideShopRes = await checkInPost(
+      new Request('https://ember.local/api/attendance/check-in', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...scanPayload,
+          captureNonce: crypto.randomUUID(),
+          capturedAtMs: Date.now(),
+          location: {
+            latitude: 23.7515, // ~555m away from pinned shop
+            longitude: 90.376,
+            accuracyMeters: 15,
+            capturedAtMs: Date.now(),
+          },
+        }),
+      }),
+    );
+    expect(outsideShopRes.status).toBe(403);
+    const outsideBody = await outsideShopRes.json();
+    expect(outsideBody.outsideGeofence).toBe(true);
+    expect(outsideBody.canRequestManualReview).toBe(false);
+    expect(activeDb.tables.face_scan_attempts.some((a) => a.result === 'outside_geofence')).toBe(
+      true,
+    );
+
     // 3. Stale timestamp replay spoof rejected (422)
     const staleRes = await checkInPost(
       new Request('https://ember.local/api/attendance/check-in', {
@@ -481,29 +533,39 @@ describe('EMBER End-to-End API Workflows (Check-In, Handover, Swap, Privacy)', (
           ...scanPayload,
           captureNonce: crypto.randomUUID(),
           capturedAtMs: Date.now() - 5 * 60_000,
+          location: { ...insideShopLocation, capturedAtMs: Date.now() },
         }),
       }),
     );
     expect(staleRes.status).toBe(422);
 
-    // 4. Staff A Shift A checks in live cleanly -> verified & checked_in
+    // 4. Staff A Shift A checks in live cleanly from inside shop -> verified & checked_in
     const checkInARes = await checkInPost(
       new Request('https://ember.local/api/attendance/check-in', {
         method: 'POST',
-        body: JSON.stringify({ ...scanPayload, capturedAtMs: Date.now() }),
+        body: JSON.stringify({
+          ...scanPayload,
+          capturedAtMs: Date.now(),
+          location: { ...insideShopLocation, capturedAtMs: Date.now() },
+        }),
       }),
     );
     expect(checkInARes.status).toBe(200);
     const bodyA = await checkInARes.json();
     expect(bodyA.matched).toBe(true);
     expect(bodyA.shiftCode).toBe('A');
+    expect(bodyA.distanceMeters).toBeLessThan(25);
     expect(bodyA.photoSignedUrl).toContain('https://signed.ember.local/face-captures/');
 
     // 5. Replaying exact same captureNonce is rejected (409)
     const replayRes = await checkInPost(
       new Request('https://ember.local/api/attendance/check-in', {
         method: 'POST',
-        body: JSON.stringify({ ...scanPayload, capturedAtMs: Date.now() }),
+        body: JSON.stringify({
+          ...scanPayload,
+          capturedAtMs: Date.now(),
+          location: { ...insideShopLocation, capturedAtMs: Date.now() },
+        }),
       }),
     );
     expect(replayRes.status).toBe(409);
@@ -517,6 +579,7 @@ describe('EMBER End-to-End API Workflows (Check-In, Handover, Swap, Privacy)', (
           ...scanPayload,
           captureNonce: crypto.randomUUID(),
           capturedAtMs: Date.now(),
+          location: { ...insideShopLocation, capturedAtMs: Date.now() },
         }),
       }),
     );
@@ -560,6 +623,7 @@ describe('EMBER End-to-End API Workflows (Check-In, Handover, Swap, Privacy)', (
           ...scanPayload,
           captureNonce: crypto.randomUUID(),
           capturedAtMs: Date.now(),
+          location: { ...insideShopLocation, capturedAtMs: Date.now() },
         }),
       }),
     );

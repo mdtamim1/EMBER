@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { Clock, Settings, ShieldCheck, Volume2 } from 'lucide-react';
 import { Badge, GlassCard, GlowButton, Input, useToast } from '@/components/ui';
 import type { ShopBiometricSettings } from '@/server/attendance-service';
+import { ShopGeofenceMapPicker } from './ShopGeofenceMapPicker';
 
 interface AdminSettingsPanelProps {
   settings: ShopBiometricSettings;
@@ -20,6 +21,13 @@ export function AdminSettingsPanel({ settings, onRefresh }: AdminSettingsPanelPr
   const [shopOpenDraft, setShopOpenDraft] = useState(settings.shopOpenTime);
   const [shopCloseDraft, setShopCloseDraft] = useState(settings.shopCloseTime);
   const [voiceTextDraft, setVoiceTextDraft] = useState(settings.voiceReminderText);
+  const [geofenceEnabledDraft, setGeofenceEnabledDraft] = useState(settings.geofenceEnabled);
+  const [shopLatitudeDraft, setShopLatitudeDraft] = useState<number | null>(settings.shopLatitude);
+  const [shopLongitudeDraft, setShopLongitudeDraft] = useState<number | null>(
+    settings.shopLongitude,
+  );
+  const [shopRadiusDraft, setShopRadiusDraft] = useState(settings.shopRadiusMeters);
+  const [shopLocationLabelDraft, setShopLocationLabelDraft] = useState(settings.shopLocationLabel);
   const [saving, setSaving] = useState(false);
 
   const handleSave = async (event: FormEvent) => {
@@ -37,6 +45,11 @@ export function AdminSettingsPanel({ settings, onRefresh }: AdminSettingsPanelPr
           shopOpenTime: shopOpenDraft,
           shopCloseTime: shopCloseDraft,
           voiceReminderText: voiceTextDraft.trim(),
+          geofenceEnabled: geofenceEnabledDraft,
+          shopLatitude: shopLatitudeDraft,
+          shopLongitude: shopLongitudeDraft,
+          shopRadiusMeters: shopRadiusDraft,
+          shopLocationLabel: shopLocationLabelDraft.trim(),
         }),
       });
       const payload = await res.json();
@@ -44,7 +57,7 @@ export function AdminSettingsPanel({ settings, onRefresh }: AdminSettingsPanelPr
 
       pushToast({
         title: 'Shop Settings Saved & Logged',
-        description: `Threshold ${(payload.faceMatchThreshold * 100).toFixed(0)}%, reminder ${payload.shiftReminderMinutes}m, timeout ${payload.handoverTimeoutMinutes}m.`,
+        description: `${payload.geofenceEnabled ? `Geofence ON (${payload.shopRadiusMeters}m)` : 'Geofence OFF'} · Threshold ${(payload.faceMatchThreshold * 100).toFixed(0)}%, reminder ${payload.shiftReminderMinutes}m.`,
         variant: 'success',
       });
       onRefresh();
@@ -189,6 +202,22 @@ export function AdminSettingsPanel({ settings, onRefresh }: AdminSettingsPanelPr
             required
           />
         </div>
+
+        {/* Shop Geofence Map Selector */}
+        <ShopGeofenceMapPicker
+          enabled={geofenceEnabledDraft}
+          latitude={shopLatitudeDraft}
+          longitude={shopLongitudeDraft}
+          radiusMeters={shopRadiusDraft}
+          locationLabel={shopLocationLabelDraft}
+          onChange={(next) => {
+            setGeofenceEnabledDraft(next.enabled);
+            setShopLatitudeDraft(next.latitude);
+            setShopLongitudeDraft(next.longitude);
+            setShopRadiusDraft(next.radiusMeters);
+            setShopLocationLabelDraft(next.locationLabel);
+          }}
+        />
 
         <GlowButton type="submit" variant="primary" size="md" loading={saving}>
           Save All Shop Settings

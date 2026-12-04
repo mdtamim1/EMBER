@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { isValidLatitudeLongitude } from '@/lib/geofence';
 import { getAdminOrSessionClient, loadShopBiometricSettings } from '@/server/attendance-service';
 import { requireApiAuth } from '@/server/auth';
 
@@ -20,6 +21,11 @@ const settingsPatchSchema = z.object({
     .string()
     .regex(/^\d{2}:\d{2}$/, 'Format HH:MM required')
     .optional(),
+  geofenceEnabled: z.boolean().optional(),
+  shopLatitude: z.number().min(-90).max(90).nullable().optional(),
+  shopLongitude: z.number().min(-180).max(180).nullable().optional(),
+  shopRadiusMeters: z.number().int().min(10).max(1000).optional(),
+  shopLocationLabel: z.string().trim().max(160).optional(),
 });
 
 export async function GET() {
@@ -56,7 +62,27 @@ export async function PATCH(request: Request) {
 
   const d = parsed.data;
   const db = await getAdminOrSessionClient();
+  const current = await loadShopBiometricSettings(db);
   const nowIso = new Date().toISOString();
+
+  const resolvedEnabled = d.geofenceEnabled ?? current.geofenceEnabled;
+  const resolvedLat = d.shopLatitude !== undefined ? d.shopLatitude : current.shopLatitude;
+  const resolvedLng = d.shopLongitude !== undefined ? d.shopLongitude : current.shopLongitude;
+
+  if (
+    resolvedEnabled &&
+    (resolvedLat === null ||
+      resolvedLng === null ||
+      !isValidLatitudeLongitude(resolvedLat, resolvedLng))
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Pin your shop location on the map (or tap Use My Current Shop GPS) before enabling location lock.',
+      },
+      { status: 400 },
+    );
+  }
 
   const updatePayload = {
     id: 1,
@@ -82,6 +108,15 @@ export async function PATCH(request: Request) {
     ...(d.voiceReminderText !== undefined ? { voice_reminder_text: d.voiceReminderText } : {}),
     ...(d.shopOpenTime !== undefined ? { shop_open_time: d.shopOpenTime } : {}),
     ...(d.shopCloseTime !== undefined ? { shop_close_time: d.shopCloseTime } : {}),
+    ...(d.geofenceEnabled !== undefined ? { geofence_enabled: d.geofenceEnabled } : {}),
+    ...(d.shopLatitude !== undefined
+      ? { shop_latitude: d.shopLatitude !== null ? Number(d.shopLatitude.toFixed(7)) : null }
+      : {}),
+    ...(d.shopLongitude !== undefined
+      ? { shop_longitude: d.shopLongitude !== null ? Number(d.shopLongitude.toFixed(7)) : null }
+      : {}),
+    ...(d.shopRadiusMeters !== undefined ? { shop_radius_meters: d.shopRadiusMeters } : {}),
+    ...(d.shopLocationLabel !== undefined ? { shop_location_label: d.shopLocationLabel } : {}),
     updated_at: nowIso,
     updated_by: auth.session.userId,
   };

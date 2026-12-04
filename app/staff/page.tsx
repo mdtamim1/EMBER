@@ -4,6 +4,7 @@ import type {
 } from '@/components/shifts/HandoverStatusCards';
 import { StaffPortalClient } from '@/components/staff/StaffPortalClient';
 import { hasSupabaseServiceKey } from '@/lib/env';
+import type { ShopGeofenceConfig } from '@/lib/geofence';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { createPrivateFaceSignedUrl, getAdminOrSessionClient } from '@/server/attendance-service';
@@ -90,7 +91,9 @@ export default async function StaffPortalPage() {
     supabase.from('swap_requests').select('*').order('created_at', { ascending: false }).limit(40),
     supabase
       .from('shop_settings')
-      .select('handover_timeout_minutes, voice_reminder_text')
+      .select(
+        'handover_timeout_minutes, voice_reminder_text, geofence_enabled, shop_latitude, shop_longitude, shop_radius_meters, shop_location_label',
+      )
       .eq('id', 1)
       .maybeSingle(),
     createPrivateFaceSignedUrl(storageClient, session.profile.photo_url, 3600),
@@ -104,6 +107,15 @@ export default async function StaffPortalPage() {
   const voiceReminderText =
     settingsRes.data?.voice_reminder_text ??
     'Apnar duty 15 minute por shuru hobe, dokane ashar jonno ready hon';
+  const shopGeofence: ShopGeofenceConfig = {
+    geofenceEnabled: Boolean(settingsRes.data?.geofence_enabled),
+    shopLatitude:
+      typeof settingsRes.data?.shop_latitude === 'number' ? settingsRes.data.shop_latitude : null,
+    shopLongitude:
+      typeof settingsRes.data?.shop_longitude === 'number' ? settingsRes.data.shop_longitude : null,
+    shopRadiusMeters: settingsRes.data?.shop_radius_meters ?? 50,
+    shopLocationLabel: settingsRes.data?.shop_location_label ?? '',
+  };
 
   const scheduleMetaById = new Map(
     scheduleRows.map((s) => [
@@ -243,6 +255,7 @@ export default async function StaffPortalPage() {
       pendingOutgoingHandovers={pendingOutgoingHandovers}
       pendingIncomingHandovers={pendingIncomingHandovers}
       handoverTimeoutMinutes={handoverTimeoutMinutes}
+      shopGeofence={shopGeofence}
       swapRequests={swapRequestsRes.data ?? []}
     />
   );

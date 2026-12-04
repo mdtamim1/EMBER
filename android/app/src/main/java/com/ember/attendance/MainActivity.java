@@ -111,6 +111,14 @@ public class MainActivity extends BridgeActivity {
         }
 
         if (
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            missingPermissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+
+        if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED

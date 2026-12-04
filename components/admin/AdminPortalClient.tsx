@@ -3,7 +3,17 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatInTimeZone } from 'date-fns-tz';
-import { AlertTriangle, Camera, Check, Clock, Filter, Radio, ScanFace, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Camera,
+  Check,
+  Clock,
+  Filter,
+  MapPin,
+  Radio,
+  ScanFace,
+  X,
+} from 'lucide-react';
 import { AdminAuditPanel } from '@/components/admin/AdminAuditPanel';
 import { AdminFaceEnrollmentModal } from '@/components/admin/AdminFaceEnrollmentModal';
 import { AdminNotificationsPanel } from '@/components/admin/AdminNotificationsPanel';
@@ -263,6 +273,33 @@ export function AdminPortalClient({
         <PageTransition key={activeSection}>
           {activeSection === 'dashboard' && (
             <div className="space-y-6">
+              {(!settings.geofenceEnabled || settings.shopLatitude === null) && (
+                <GlassCard
+                  variant="ember"
+                  className="flex flex-wrap items-center justify-between gap-3 border-amber-400/35 p-4"
+                >
+                  <div className="flex items-start gap-3">
+                    <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[#FFB347]" />
+                    <div>
+                      <p className="font-display text-sm font-bold text-[#FFF7F2]">
+                        Set Shop Location on Map to Lock Attendance
+                      </p>
+                      <p className="text-xs text-[#D7C7BF]">
+                        Pin your shop on the interactive map in Shop Settings so staff can only
+                        check in from inside your shop radius.
+                      </p>
+                    </div>
+                  </div>
+                  <GlowButton
+                    variant="primary"
+                    size="sm"
+                    onClick={() => setActiveSection('settings')}
+                  >
+                    Pin Shop on Map
+                  </GlowButton>
+                </GlassCard>
+              )}
+
               {/* 3D Animated KPI Cards */}
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <TiltCard variant="ember">
@@ -495,6 +532,9 @@ export function AdminPortalClient({
                               : att.match_score !== null
                                 ? `Match ${(att.match_score * 100).toFixed(1)}%`
                                 : (att.notes ?? 'Checked in')}
+                            {att.checkin_distance_meters !== null
+                              ? ` · ${Math.round(att.checkin_distance_meters)}m from shop`
+                              : ''}
                           </p>
                         </div>
                       </div>
@@ -796,6 +836,9 @@ export function AdminPortalClient({
                               <p className="mt-0.5 text-xs text-[#9B8A82]">
                                 {att.match_score !== null
                                   ? `Match ${(att.match_score * 100).toFixed(1)}% · `
+                                  : ''}
+                                {att.checkin_distance_meters !== null
+                                  ? `${Math.round(att.checkin_distance_meters)}m from shop · `
                                   : ''}
                                 {att.notes ?? 'Biometric check-in'}
                               </p>

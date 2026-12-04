@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   KeyRound,
+  MapPin,
   Radio,
   Scale,
   ScanFace,
@@ -40,6 +41,7 @@ import { computeColleagueBalances, computeStaffDutyHours } from '@/features/ledg
 import { buildMonthlyAccountingReport } from '@/features/reports';
 import { deliverImmediateNativeNotification, syncShiftLocalReminders } from '@/lib/capacitor';
 import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
+import type { ShopGeofenceConfig } from '@/lib/geofence';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
 import { formatMinutesAsDuration, getInitials } from '@/lib/utils';
 import type { ShiftCode, UserRole } from '@/types';
@@ -89,6 +91,7 @@ interface StaffPortalClientProps {
   pendingOutgoingHandovers: PendingOutgoingHandoverView[];
   pendingIncomingHandovers: PendingIncomingHandoverView[];
   handoverTimeoutMinutes: number;
+  shopGeofence: ShopGeofenceConfig;
   swapRequests: SwapRow[];
 }
 
@@ -190,6 +193,7 @@ export function StaffPortalClient({
   pendingOutgoingHandovers,
   pendingIncomingHandovers,
   handoverTimeoutMinutes,
+  shopGeofence,
   swapRequests,
 }: StaffPortalClientProps) {
   const router = useRouter();
@@ -360,6 +364,7 @@ export function StaffPortalClient({
       <FaceCheckInScanner
         open={scannerOpen}
         hasBiometricConsent={Boolean(biometricConsentAt)}
+        geofence={shopGeofence}
         onConsentGranted={() => router.refresh()}
         onClose={() => setScannerOpen(false)}
         onSuccessComplete={() => router.refresh()}
@@ -478,6 +483,12 @@ export function StaffPortalClient({
                         ? `Face Enrolled (${faceSampleCount} angles)`
                         : 'Face Enrollment Pending'}
                     </Badge>
+
+                    {shopGeofence.geofenceEnabled && (
+                      <Badge variant="ember" icon={<MapPin className="h-3 w-3" />}>
+                        Shop Zone Only ({shopGeofence.shopRadiusMeters}m)
+                      </Badge>
+                    )}
                   </div>
 
                   <div className="my-3">

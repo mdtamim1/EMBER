@@ -8,6 +8,9 @@ import {
   CheckCircle2,
   Eye,
   Flame,
+  LocateFixed,
+  MapPin,
+  MapPinOff,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -15,6 +18,17 @@ import {
 } from 'lucide-react';
 import { Badge, GlassCard, GlowButton, Input } from '@/components/ui';
 import { SHOP_TIMEZONE } from '@/lib/constants';
+import {
+  evaluateShopGeofence,
+  type DeviceCheckInLocation,
+  type ShopGeofenceConfig,
+} from '@/lib/geofence';
+import {
+  getCurrentDevicePosition,
+  mapLocationError,
+  type LocationErrorInfo,
+} from '@/lib/geolocation';
+import { triggerHaptic } from '@/lib/haptics';
 import {
   captureVideoFrameAsJpeg,
   LivenessTracker,
@@ -35,6 +49,8 @@ type ScannerPhase =
   | 'success'
   | 'failed'
   | 'manual_submitted'
+  | 'outside_geofence'
+  | 'location_error'
   | 'camera_error';
 
 interface CheckInSuccessResult {
@@ -43,6 +59,7 @@ interface CheckInSuccessResult {
   status: string;
   checkInTime: string;
   matchScore: number;
+  distanceMeters?: number | null;
   photoSignedUrl: string | null;
   waitingForHandover: boolean;
 }
@@ -59,6 +76,7 @@ interface CheckInFailureResult {
 interface FaceCheckInScannerProps {
   open: boolean;
   hasBiometricConsent?: boolean;
+  geofence?: ShopGeofenceConfig;
   onConsentGranted?: () => void;
   onClose: () => void;
   onSuccessComplete: () => void;
@@ -67,6 +85,7 @@ interface FaceCheckInScannerProps {
 export function FaceCheckInScanner({
   open,
   hasBiometricConsent = true,
+  geofence,
   onConsentGranted,
   onClose,
   onSuccessComplete,
@@ -74,6 +93,7 @@ export function FaceCheckInScanner({
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const trackerRef = useRef(new LivenessTracker());
+  const locationRef = useRef<DeviceCheckInLocation | null>(null);
   const loopActiveRef = useRef(false);
   const submittingRef = useRef(false);
   const [consentedLocally, setConsentedLocally] = useState(false);
@@ -86,6 +106,14 @@ export function FaceCheckInScanner({
   const [blinkOk, setBlinkOk] = useState(false);
   const [turnOk, setTurnOk] = useState(false);
   const [cameraError, setCameraError] = useState<CameraErrorInfo | null>(null);
+  const [locationError, setLocationError] = useState<LocationErrorInfo | null>(null);
+  const [geofenceStatusText, setGeofenceStatusText] = useState<string | null>(null);
+  const [geofenceBlockInfo, setGeofenceBlockInfo] = useState<{
+    message: string;
+    distanceMeters: number | null;
+    maxRadiusMeters: number;
+    shopLabel: string;
+  } | null>(null);
   const [successResult, setSuccessResult] = useState<CheckInSuccessResult | null>(null);
   const [failureResult, setFailureResult] = useState<CheckInFailureResult | null>(null);
   const [manualNote, setManualNote] = useState('');
@@ -112,6 +140,33 @@ export function FaceCheckInScanner({
       teardownCamera();
 
       try {
+        let activeLocation = locationRef.current;
+        if (
+          geofence?.geofenceEnabled &&
+          (!activeLocation ||
+            (activeLocation.capturedAtMs !== undefined &&
+              Date.now() - activeLocation.capturedAtMs > 90_000))
+        ) {
+          activeLocation = await getCurrentDevicePosition();
+          locationRef.current = activeLocation;
+        }
+
+        if (geofence?.geofenceEnabled) {
+          const check = evaluateShopGeofence(geofence, activeLocation, Date.now());
+          if (!check.allowed) {
+            triggerHaptic('warning');
+            setGeofenceBlockInfo({
+              message:
+                check.reason ?? 'Attendance is only allowed inside the selected shop location.',
+              distanceMeters: check.distanceMeters ?? null,
+              maxRadiusMeters: geofence.shopRadiusMeters,
+              shopLabel: geofence.shopLocationLabel || 'Shop Area',
+            });
+            setPhase('outside_geofence');
+            return;
+          }
+        }
+
         const captureNonce =
           typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
             ? crypto.randomUUID()
@@ -126,30 +181,40 @@ export function FaceCheckInScanner({
             livenessProof,
             ...(captureNonce ? { captureNonce } : {}),
             capturedAtMs,
+            ...(activeLocation ? { location: activeLocation } : {}),
           }),
         });
 
         const payload = await res.json();
 
         if (res.ok && payload.matched) {
-          if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-            try {
-              navigator.vibrate([25, 40, 25]);
-            } catch {
-              // Ignore unsupported vibration
-            }
-          }
+          triggerHaptic('celebrate');
           setSuccessResult({
             attendanceId: payload.attendanceId,
             shiftCode: payload.shiftCode,
             status: payload.status,
             checkInTime: payload.checkInTime,
             matchScore: payload.matchScore,
+            distanceMeters:
+              typeof payload.distanceMeters === 'number' ? payload.distanceMeters : null,
             photoSignedUrl: payload.photoSignedUrl ?? photoDataUrl,
             waitingForHandover: Boolean(payload.waitingForHandover),
           });
           setPhase('success');
           onSuccessComplete();
+          return;
+        }
+
+        if (payload.outsideGeofence) {
+          triggerHaptic('warning');
+          setGeofenceBlockInfo({
+            message: payload.error ?? 'You must be inside the shop area to submit attendance.',
+            distanceMeters:
+              typeof payload.distanceMeters === 'number' ? payload.distanceMeters : null,
+            maxRadiusMeters: payload.maxRadiusMeters ?? geofence?.shopRadiusMeters ?? 50,
+            shopLabel: geofence?.shopLocationLabel || 'Shop Area',
+          });
+          setPhase('outside_geofence');
           return;
         }
 
@@ -179,23 +244,73 @@ export function FaceCheckInScanner({
         submittingRef.current = false;
       }
     },
-    [onSuccessComplete, teardownCamera],
+    [geofence, onSuccessComplete, teardownCamera],
   );
 
   const startScannerSession = useCallback(async () => {
     teardownCamera();
     trackerRef.current.reset();
     submittingRef.current = false;
+    locationRef.current = null;
 
     setPhase('initializing');
     setCameraError(null);
+    setLocationError(null);
+    setGeofenceBlockInfo(null);
+    setGeofenceStatusText(null);
     setSuccessResult(null);
     setFailureResult(null);
     setFaceDetected(false);
     setBlinkOk(false);
     setTurnOk(false);
     setLivenessProgress(12);
-    setStatusPrompt('Opening front camera & warming biometric models...');
+    setStatusPrompt(
+      geofence?.geofenceEnabled
+        ? 'Checking live shop GPS boundary...'
+        : 'Opening front camera & warming biometric models...',
+    );
+
+    if (geofence?.geofenceEnabled) {
+      if (geofence.shopLatitude === null || geofence.shopLongitude === null) {
+        setGeofenceBlockInfo({
+          message:
+            'Shop Owner has not pinned the shop location on the map yet. Check-in is locked until shop coordinates are set.',
+          distanceMeters: null,
+          maxRadiusMeters: geofence.shopRadiusMeters,
+          shopLabel: geofence.shopLocationLabel || 'Shop Area',
+        });
+        setPhase('outside_geofence');
+        return;
+      }
+
+      let livePos: DeviceCheckInLocation;
+      try {
+        livePos = await getCurrentDevicePosition();
+      } catch (err) {
+        setLocationError(mapLocationError(err));
+        setPhase('location_error');
+        return;
+      }
+
+      const check = evaluateShopGeofence(geofence, livePos, Date.now());
+      if (!check.allowed) {
+        triggerHaptic('warning');
+        setGeofenceBlockInfo({
+          message: check.reason ?? 'Outside shop zone. Attendance is only allowed inside the shop.',
+          distanceMeters: check.distanceMeters ?? null,
+          maxRadiusMeters: geofence.shopRadiusMeters,
+          shopLabel: geofence.shopLocationLabel || 'Shop Area',
+        });
+        setPhase('outside_geofence');
+        return;
+      }
+
+      locationRef.current = livePos;
+      setGeofenceStatusText(
+        `Shop Zone Verified · ${Math.round(check.distanceMeters ?? 0)}m (Max ${geofence.shopRadiusMeters}m)`,
+      );
+      setStatusPrompt('Shop zone verified! Opening front camera...');
+    }
 
     try {
       const [stream] = await Promise.all([requestFrontCameraStream(), loadFaceModels()]);
@@ -249,7 +364,7 @@ export function FaceCheckInScanner({
       setCameraError(mapCameraError(err));
       setPhase('camera_error');
     }
-  }, [submitAutomatedScan, teardownCamera]);
+  }, [geofence, submitAutomatedScan, teardownCamera]);
 
   useEffect(() => {
     if (!open || !effectiveConsent) {
@@ -267,10 +382,31 @@ export function FaceCheckInScanner({
     setSubmittingManual(true);
 
     try {
+      let activeLocation = locationRef.current;
+      if (geofence?.geofenceEnabled) {
+        activeLocation = await getCurrentDevicePosition();
+        locationRef.current = activeLocation;
+        const check = evaluateShopGeofence(geofence, activeLocation, Date.now());
+        if (!check.allowed) {
+          setGeofenceBlockInfo({
+            message: check.reason ?? 'You must be inside the shop area to submit attendance.',
+            distanceMeters: check.distanceMeters ?? null,
+            maxRadiusMeters: geofence.shopRadiusMeters,
+            shopLabel: geofence.shopLocationLabel || 'Shop Area',
+          });
+          setPhase('outside_geofence');
+          return;
+        }
+      }
+
       const res = await fetch('/api/attendance/manual-review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ photoDataUrl: manualPhotoUrl, note: manualNote }),
+        body: JSON.stringify({
+          photoDataUrl: manualPhotoUrl,
+          note: manualNote,
+          ...(activeLocation ? { location: activeLocation } : {}),
+        }),
       });
       const payload = await res.json();
       if (!res.ok) {
@@ -411,6 +547,11 @@ export function FaceCheckInScanner({
                         ? 'Motion Verified'
                         : 'Blink / Slight Turn'}
                   </Badge>
+                  {geofenceStatusText && (
+                    <Badge variant="approved" icon={<MapPin className="h-3 w-3" />}>
+                      {geofenceStatusText}
+                    </Badge>
+                  )}
                 </div>
               </div>
             </div>
@@ -463,6 +604,12 @@ export function FaceCheckInScanner({
                     <p className="text-[11px] text-[#9B8A82]">Face Match Score</p>
                     <p className="font-mono text-base font-bold text-emerald-300">
                       {(successResult.matchScore * 100).toFixed(1)}%
+                      {successResult.distanceMeters !== null &&
+                        successResult.distanceMeters !== undefined && (
+                          <span className="ml-1.5 text-xs text-[#D7C7BF]">
+                            ({Math.round(successResult.distanceMeters)}m)
+                          </span>
+                        )}
                     </p>
                   </div>
                 </div>
@@ -576,6 +723,93 @@ export function FaceCheckInScanner({
             <GlowButton variant="primary" size="md" fullWidth onClick={onClose}>
               Return to Staff Portal
             </GlowButton>
+          </GlassCard>
+        )}
+
+        {phase === 'outside_geofence' && geofenceBlockInfo && (
+          <GlassCard variant="elevated" className="w-full max-w-md space-y-4 border-[#E5231B]/50">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#E5231B]/18 text-[#FF6B6B]">
+                <MapPinOff className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#FFF7F2]">
+                  Outside Shop Boundary
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#D7C7BF]">
+                  {geofenceBlockInfo.message}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-white/10 bg-[#0A0706]/65 p-3 text-xs">
+              <div>
+                <p className="text-[11px] text-[#9B8A82]">Your Distance</p>
+                <p className="font-mono text-sm font-bold text-[#FF6B6B]">
+                  {geofenceBlockInfo.distanceMeters !== null
+                    ? `${Math.round(geofenceBlockInfo.distanceMeters)}m away`
+                    : 'Not inside shop'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[#9B8A82]">Allowed Shop Zone</p>
+                <p className="font-mono text-sm font-bold text-[#FFB347]">
+                  Within {geofenceBlockInfo.maxRadiusMeters}m
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2.5">
+              <GlowButton variant="ghost" size="md" onClick={onClose}>
+                Cancel
+              </GlowButton>
+              <GlowButton
+                variant="primary"
+                size="md"
+                fullWidth
+                leftIcon={<LocateFixed className="h-4 w-4" />}
+                onClick={startScannerSession}
+              >
+                Re-check Inside Shop
+              </GlowButton>
+            </div>
+          </GlassCard>
+        )}
+
+        {phase === 'location_error' && locationError && (
+          <GlassCard variant="elevated" className="w-full max-w-md space-y-4 border-amber-400/45">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500/18 text-amber-300">
+                <LocateFixed className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#FFF7F2]">
+                  {locationError.title}
+                </h2>
+                <p className="mt-1 text-xs text-[#D7C7BF]">{locationError.message}</p>
+              </div>
+            </div>
+
+            <ul className="space-y-1.5 rounded-xl border border-white/[0.08] bg-[#0A0706]/60 p-3 text-xs text-[#D7C7BF]">
+              {locationError.tips.map((tip, i) => (
+                <li key={i}>• {tip}</li>
+              ))}
+            </ul>
+
+            <div className="flex gap-2.5">
+              <GlowButton variant="ghost" size="md" onClick={onClose}>
+                Cancel
+              </GlowButton>
+              <GlowButton
+                variant="primary"
+                size="md"
+                fullWidth
+                leftIcon={<LocateFixed className="h-4 w-4" />}
+                onClick={startScannerSession}
+              >
+                Re-check Location
+              </GlowButton>
+            </div>
           </GlassCard>
         )}
 
