@@ -62,7 +62,7 @@ export default async function StaffPortalPage() {
     myPhotoSignedUrl,
     settlementWorkspace,
   ] = await Promise.all([
-    supabase.from('staff_public_profiles').select('*').order('name'),
+    supabase.from('staff_public_profiles').select('*').eq('role', 'staff').order('name'),
     supabase
       .from('schedule')
       .select('*')

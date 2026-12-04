@@ -52,18 +52,18 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newPhone, setNewPhone] = useState('+880');
-  const [newRole, setNewRole] = useState<'staff' | 'admin'>('staff');
   const [newInitialPin, setNewInitialPin] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
-  const [editRole, setEditRole] = useState<'staff' | 'admin'>('staff');
 
   const [resetPinValue, setResetPinValue] = useState('');
 
-  const staffOnly = users.filter((u) => u.role === 'staff' && u.active);
+  // Keep admin accounts database-only so they never mix into shop staff workflows.
+  const rosterMembers = users.filter((u) => u.role === 'staff');
+  const staffOnly = rosterMembers.filter((u) => u.active);
   const enrolledCount = staffOnly.filter((u) => Boolean(u.face_enrolled_at)).length;
 
   const handleCreateStaff = async (event: FormEvent) => {
@@ -78,7 +78,7 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
           email: newEmail.trim(),
           password: newPassword,
           phone: newPhone.trim(),
-          role: newRole,
+          role: 'staff',
           initialPin: newInitialPin.trim(),
         }),
       });
@@ -111,7 +111,6 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
     setEditTarget(member);
     setEditName(member.name);
     setEditPhone(member.phone);
-    setEditRole(member.role === 'admin' ? 'admin' : 'staff');
   };
 
   const handleSaveEdit = async (event: FormEvent) => {
@@ -127,7 +126,7 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
           userId: editTarget.id,
           name: editName.trim(),
           phone: editPhone.trim(),
-          role: editRole,
+          role: 'staff',
           active: editTarget.active,
         }),
       });
@@ -159,7 +158,7 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
           userId: member.id,
           name: member.name,
           phone: member.phone,
-          role: member.role === 'admin' ? 'admin' : 'staff',
+          role: 'staff',
           active: !member.active,
         }),
       });
@@ -291,19 +290,7 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
             onChange={(e) => setNewPhone(e.target.value)}
             required
           />
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold tracking-wide text-[#D7C7BF] uppercase">
-              Role
-            </label>
-            <select
-              value={newRole}
-              onChange={(e) => setNewRole(e.target.value === 'admin' ? 'admin' : 'staff')}
-              className="h-11 w-full rounded-xl border border-white/15 bg-[#140F0D] px-3 text-sm text-[#FFF7F2]"
-            >
-              <option value="staff">Staff</option>
-              <option value="admin">Admin (Owner)</option>
-            </select>
-          </div>
+
           <Input
             label="Initial PIN (Optional 4–6 digits)"
             type="password"
@@ -348,19 +335,7 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
             onChange={(e) => setEditPhone(e.target.value)}
             required
           />
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold tracking-wide text-[#D7C7BF] uppercase">
-              Role
-            </label>
-            <select
-              value={editRole}
-              onChange={(e) => setEditRole(e.target.value === 'admin' ? 'admin' : 'staff')}
-              className="h-11 w-full rounded-xl border border-white/15 bg-[#140F0D] px-3 text-sm text-[#FFF7F2]"
-            >
-              <option value="staff">Staff</option>
-              <option value="admin">Admin</option>
-            </select>
-          </div>
+
           <div className="flex justify-end gap-2 pt-2">
             <GlowButton
               type="button"
@@ -482,8 +457,13 @@ export function AdminStaffPanel({ users, onOpenEnrollModal, onRefresh }: AdminSt
           </div>
         </div>
 
+        {rosterMembers.length === 0 && (
+          <p className="rounded-xl border border-white/10 bg-[#0A0706]/55 px-4 py-6 text-center text-xs text-[#9B8A82]">
+            No shop staff accounts added yet. Use Add Staff Member above to add staff.
+          </p>
+        )}
         <div className="grid gap-3 md:grid-cols-2">
-          {users.map((u) => {
+          {rosterMembers.map((u) => {
             const enrolled = Boolean(u.face_enrolled_at);
 
             return (

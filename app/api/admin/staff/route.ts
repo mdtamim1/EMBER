@@ -16,7 +16,7 @@ const createStaffSchema = z.object({
     .optional()
     .or(z.literal('')),
   phone: z.string().trim().min(8, 'Valid phone number required.').max(20),
-  role: z.enum(['staff', 'admin']).default('staff'),
+  role: z.literal('staff').default('staff'),
   initialPin: z
     .string()
     .trim()
@@ -31,7 +31,7 @@ const patchStaffSchema = z.discriminatedUnion('action', [
     userId: z.string().uuid(),
     name: z.string().trim().min(2).max(120),
     phone: z.string().trim().min(8).max(20),
-    role: z.enum(['staff', 'admin']),
+    role: z.literal('staff').default('staff'),
     active: z.boolean(),
   }),
   z.object({
@@ -166,6 +166,22 @@ export async function PATCH(request: Request) {
 
   const adminDb = createAdminClient();
   const nowIso = new Date().toISOString();
+
+  const { data: targetUser } = await adminDb
+    .from('users')
+    .select('id, role')
+    .eq('id', parsed.data.userId)
+    .maybeSingle();
+
+  if (!targetUser) {
+    return NextResponse.json({ error: 'Staff account not found.' }, { status: 404 });
+  }
+  if (targetUser.role === 'admin') {
+    return NextResponse.json(
+      { error: 'Admin accounts stay in database only and cannot be altered from Staff Roster.' },
+      { status: 400 },
+    );
+  }
 
   if (parsed.data.action === 'reset_pin') {
     const pinHash = parsed.data.newPin ? hashStaffPin(parsed.data.newPin) : null;

@@ -421,6 +421,10 @@ export function StaffPortalClient({
     () => profiles.filter((p) => p.id !== userId && p.role === 'staff' && p.active),
     [profiles, userId],
   );
+  const staffDirectoryMembers = useMemo(
+    () => profiles.filter((p) => p.role === 'staff' && p.active),
+    [profiles],
+  );
 
   const eligibleCoverShifts = useMemo(() => {
     const compareMs = liveNowMs ?? Date.parse(`${todayDhaka}T00:00:00+06:00`);
@@ -1023,7 +1027,7 @@ export function StaffPortalClient({
                   <Badge variant="neutral">Phones &amp; Biometrics hidden</Badge>
                 </div>
                 <div className="space-y-2">
-                  {profiles.map((member) => (
+                  {staffDirectoryMembers.map((member) => (
                     <div
                       key={member.id}
                       className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0A0706]/55 px-3.5 py-2.5"

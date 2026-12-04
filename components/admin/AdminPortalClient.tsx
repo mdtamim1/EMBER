@@ -245,23 +245,44 @@ export function AdminPortalClient({
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const userNameMap = useMemo(() => new Map(users.map((u) => [u.id, u.name])), [users]);
 
-  const staffMembers = useMemo(() => users.filter((u) => u.role === 'staff' && u.active), [users]);
+  const staffUsers = useMemo(() => users.filter((u) => u.role === 'staff'), [users]);
+  const staffMembers = useMemo(() => staffUsers.filter((u) => u.active), [staffUsers]);
+  const staffAttendance = useMemo(
+    () => attendance.filter((att) => userMap.get(att.staff_id)?.role !== 'admin'),
+    [attendance, userMap],
+  );
+  const staffScanAttempts = useMemo(
+    () => scanAttempts.filter((attempt) => userMap.get(attempt.staff_id)?.role !== 'admin'),
+    [scanAttempts, userMap],
+  );
   const enrolledStaffCount = useMemo(
     () => staffMembers.filter((u) => Boolean(u.face_enrolled_at)).length,
     [staffMembers],
   );
 
   const onDutyTodaySlots = useMemo(
-    () => schedule.filter((s) => s.shift_date === todayDhaka && s.status === 'on_duty'),
-    [schedule, todayDhaka],
+    () =>
+      schedule.filter(
+        (s) =>
+          s.shift_date === todayDhaka &&
+          s.status === 'on_duty' &&
+          userMap.get(s.assigned_staff_id ?? '')?.role !== 'admin',
+      ),
+    [schedule, todayDhaka, userMap],
   );
   const waitingSlotsToday = useMemo(
-    () => schedule.filter((s) => s.shift_date === todayDhaka && s.status === 'arrived'),
-    [schedule, todayDhaka],
+    () =>
+      schedule.filter(
+        (s) =>
+          s.shift_date === todayDhaka &&
+          s.status === 'arrived' &&
+          userMap.get(s.assigned_staff_id ?? '')?.role !== 'admin',
+      ),
+    [schedule, todayDhaka, userMap],
   );
   const pendingManualReviews = useMemo(
-    () => attendance.filter((a) => a.status === 'pending').length,
-    [attendance],
+    () => staffAttendance.filter((a) => a.status === 'pending').length,
+    [staffAttendance],
   );
   const pendingHandovers = useMemo(
     () => handovers.filter((h) => h.status === 'pending').length,
@@ -270,15 +291,21 @@ export function AdminPortalClient({
 
   const failedScansRecent = useMemo(
     () =>
-      scanAttempts.filter(
+      staffScanAttempts.filter(
         (s) =>
           s.result === 'mismatch' || s.result === 'liveness_failed' || s.result === 'rate_limited',
       ),
-    [scanAttempts],
+    [staffScanAttempts],
   );
   const lateSlotsToday = useMemo(
-    () => schedule.filter((s) => s.shift_date === todayDhaka && (s.is_late || s.late_minutes > 0)),
-    [schedule, todayDhaka],
+    () =>
+      schedule.filter(
+        (s) =>
+          s.shift_date === todayDhaka &&
+          (s.is_late || s.late_minutes > 0) &&
+          userMap.get(s.assigned_staff_id ?? '')?.role !== 'admin',
+      ),
+    [schedule, todayDhaka, userMap],
   );
   const totalLiveAlerts = pendingHandovers + failedScansRecent.length + lateSlotsToday.length;
 
@@ -291,7 +318,7 @@ export function AdminPortalClient({
   );
 
   const filteredAttendance = useMemo(() => {
-    return attendance.filter((att) => {
+    return staffAttendance.filter((att) => {
       if (attStaffFilter !== 'all' && att.staff_id !== attStaffFilter) return false;
       if (attStatusFilter !== 'all' && att.status !== attStatusFilter) return false;
       if (attDateFilter) {
@@ -300,7 +327,7 @@ export function AdminPortalClient({
       }
       return true;
     });
-  }, [attendance, attStaffFilter, attDateFilter, attStatusFilter]);
+  }, [staffAttendance, attStaffFilter, attDateFilter, attStatusFilter]);
 
   const handleAttendanceReview = async (
     attendanceId: string,
@@ -642,7 +669,7 @@ export function AdminPortalClient({
                 </div>
 
                 <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                  {attendance.slice(0, 6).map((att) => {
+                  {staffAttendance.slice(0, 6).map((att) => {
                     const staff = userMap.get(att.staff_id);
                     return (
                       <div
@@ -901,7 +928,7 @@ export function AdminPortalClient({
                     className="h-9 rounded-xl border border-white/12 bg-black/50 px-3 text-xs text-[#FFF7F2]"
                   >
                     <option value="all">All Staff</option>
-                    {users.map((u) => (
+                    {staffUsers.map((u) => (
                       <option key={u.id} value={u.id}>
                         {u.name}
                       </option>
@@ -1049,13 +1076,13 @@ export function AdminPortalClient({
 
               <GlassCard variant="default" className="space-y-3">
                 <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
-                  Biometric Scan Telemetry ({scanAttempts.length})
+                  Biometric Scan Telemetry ({staffScanAttempts.length})
                 </h3>
-                {scanAttempts.length === 0 ? (
+                {staffScanAttempts.length === 0 ? (
                   <p className="text-xs text-[#9B8A82]">No scan attempts logged yet.</p>
                 ) : (
                   <div className="space-y-2">
-                    {scanAttempts.slice(0, 12).map((attempt) => {
+                    {staffScanAttempts.slice(0, 12).map((attempt) => {
                       const meta =
                         attempt.client_meta && typeof attempt.client_meta === 'object'
                           ? (attempt.client_meta as Record<string, unknown>)
