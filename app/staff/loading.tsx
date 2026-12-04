@@ -4,7 +4,7 @@ export default function StaffLoading() {
   return (
     <div
       role="status"
-      aria-label="Loading EMBER staff workspace"
+      aria-label="Loading Oida Oiday staff workspace"
       className="mx-auto min-h-dvh max-w-5xl space-y-6 px-4 py-6 sm:px-6"
     >
       <span className="sr-only">Loading your shift schedule and attendance workspace...</span>

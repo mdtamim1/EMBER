@@ -59,7 +59,7 @@ export function SplashScreen({ forceOpen = false, onFinish }: SplashScreenProps)
       {visible && (
         <motion.div
           role="status"
-          aria-label="EMBER launching"
+          aria-label="Oida Oiday launching"
           initial={{ opacity: 1 }}
           exit={{
             opacity: 0,
@@ -99,12 +99,12 @@ export function SplashScreen({ forceOpen = false, onFinish }: SplashScreenProps)
 
             <div className="space-y-2">
               <motion.h1
-                initial={{ letterSpacing: reducedMotion ? '0.28em' : '0.45em', opacity: 0 }}
-                animate={{ letterSpacing: '0.28em', opacity: 1 }}
+                initial={{ letterSpacing: reducedMotion ? '0.14em' : '0.28em', opacity: 0 }}
+                animate={{ letterSpacing: '0.14em', opacity: 1 }}
                 transition={{ duration: 0.7, ease: EMBER_EASE, delay: 0.18 }}
                 className="font-display bg-gradient-to-r from-[#FFF7F2] via-[#FFD28A] to-[#FF6A1A] bg-clip-text text-3xl font-bold text-transparent sm:text-4xl"
               >
-                EMBER
+                Oida Oiday
               </motion.h1>
               <motion.p
                 initial={{ opacity: 0, y: 6 }}

@@ -103,14 +103,14 @@ export function EmberLogo({
         <div className="flex flex-col leading-none">
           <span
             className={cn(
-              'font-display font-bold tracking-[0.14em] text-[#FFF7F2]',
+              'font-display font-bold tracking-[0.06em] text-[#FFF7F2]',
               size === 'sm' && 'text-base',
               size === 'md' && 'text-lg',
               size === 'lg' && 'text-2xl',
               size === 'xl' && 'text-3xl',
             )}
           >
-            EMBER
+            Oida Oiday
           </span>
           {subtitle ? (
             <span className="mt-1 text-[11px] font-medium tracking-wider text-[#A8948B] uppercase">

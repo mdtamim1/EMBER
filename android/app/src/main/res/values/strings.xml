@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">EMBER</string>
-    <string name="title_activity_main">EMBER</string>
+    <string name="app_name">Oida Oiday</string>
+    <string name="title_activity_main">Oida Oiday</string>
     <string name="package_name">com.ember.attendance</string>
     <string name="custom_url_scheme">com.ember.attendance</string>
 </resources>

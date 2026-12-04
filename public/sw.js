@@ -1,4 +1,4 @@
-// EMBER Service Worker — Phase 8 Web Push VAPID & Notification Deep Links
+// Oida Oiday Service Worker — Phase 8 Web Push VAPID & Notification Deep Links
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
@@ -9,8 +9,8 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'EMBER Shift Alert',
-    body: 'Check your EMBER Staff Portal.',
+    title: 'Oida Oiday Shift Alert',
+    body: 'Check your Oida Oiday Staff Portal.',
     url: '/staff',
     tag: 'ember-alert',
     requireInteraction: false,

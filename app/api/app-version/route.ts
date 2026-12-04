@@ -20,7 +20,8 @@ const DEFAULT_FALLBACK: ReleaseVersionPayload = {
   versionCode: 23,
   versionName: '1.1.13',
   apkUrl: APK_DOWNLOAD_URL,
-  notes: 'Latest EMBER Android update with offline check-in, in-app updater, and shop GPS lock.',
+  notes:
+    'Latest Oida Oiday Android update with Money Settlement, offline check-in, in-app updater, and shop GPS lock.',
 };
 
 async function fetchManifestVersion(): Promise<ReleaseVersionPayload | null> {

@@ -243,7 +243,7 @@ export function AppUpdateChecker() {
         {statusPhase === 'downloading' && (
           <div className="space-y-1.5 rounded-xl border border-[#FF6A1A]/30 bg-[#0A0706]/70 p-3">
             <div className="flex items-center justify-between text-[11px] text-[#FFB347]">
-              <span>Downloading EMBER update...</span>
+              <span>Downloading Oida Oiday update...</span>
               <span className="font-mono font-bold">{progress}%</span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-white/10">

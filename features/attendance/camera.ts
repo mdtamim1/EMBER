@@ -70,7 +70,7 @@ export function mapCameraError(err: unknown): CameraErrorInfo {
       title: 'HTTPS Required for Camera',
       message: 'Mobile browsers block camera access on insecure HTTP origins.',
       tips: [
-        'Open EMBER over HTTPS or localhost.',
+        'Open Oida Oiday over HTTPS or localhost.',
         'On iOS Safari and Android Chrome, camera permissions require a secure origin.',
       ],
     };
@@ -92,7 +92,7 @@ export function mapCameraError(err: unknown): CameraErrorInfo {
     return {
       code: 'PERMISSION_DENIED',
       title: 'Camera Permission Blocked',
-      message: 'EMBER needs front camera access to verify your face automatically.',
+      message: 'Oida Oiday needs front camera access to verify your face automatically.',
       tips: [
         'iPhone / iPad Safari: tap the "aA" or lock icon in the address bar → Website Settings → Camera → Allow.',
         'Android Chrome: tap the tune/lock icon beside the URL → Permissions → Allow Camera.',

@@ -133,7 +133,7 @@ jobs:
               versionCode: Number(process.env.EMBER_VERSION_CODE),
               versionName: process.env.EMBER_VERSION_NAME,
               apkUrl: 'https://github.com/mdtamim1/EMBER/releases/download/latest-android-apk/EMBER-release.apk',
-              notes: 'In-app auto-update, 0-MB offline attendance & sync, strict shop GPS geofence, and one-time location permissions.',
+              notes: 'Oida Oiday Android update with Money Settlement, 0-MB offline attendance & sync, strict shop GPS geofence, and one-time location permissions.',
               publishedAt: new Date().toISOString()
             }, null, 2) + '\n');
           "
@@ -150,9 +150,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-android-apk
-          name: EMBER Android Release (APK + AAB)
+          name: Oida Oiday Android Release (APK + AAB)
           body: |
-            Installable EMBER Android Release (`com.ember.attendance` v${{ env.EMBER_VERSION_NAME }} / build ${{ env.EMBER_VERSION_CODE }}) targeting `https://ember-cyan-one.vercel.app`.
+            Installable Oida Oiday Android Release (`com.ember.attendance` v${{ env.EMBER_VERSION_NAME }} / build ${{ env.EMBER_VERSION_CODE }}) targeting `https://ember-cyan-one.vercel.app`.
             - Includes Android hardware Back button navigation + double-back exit, Edge-to-Edge dark `SystemBars`, Capacitor Haptics, Local Shift Notifications, Offline 0-MB Selfie Check-In Queue, In-App Auto-Updater, and WebView front-camera permissions.
             - Signing mode: `${{ env.EMBER_SIGNING_MODE }}` (`EMBER-release.apk` / `EMBER-android.apk` for direct install, `EMBER-playstore.aab` for Google Play Console once release keystore secrets are added).
           files: |

@@ -36,7 +36,7 @@ export async function GET() {
 
   return NextResponse.json({
     staffId: auth.session.userId,
-    staffName: userRes.data?.name ?? 'EMBER Staff',
+    staffName: userRes.data?.name ?? 'Oida Oiday Staff',
     active: userRes.data?.active ?? true,
     serverNowMs,
     todayDhaka,

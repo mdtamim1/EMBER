@@ -49,7 +49,7 @@ export async function ensureEmberNotificationChannel(): Promise<void> {
       if (Capacitor.getPlatform() === 'android') {
         await LocalNotifications.createChannel({
           id: EMBER_NOTIFICATION_CHANNEL_ID,
-          name: 'EMBER Shift & Handover Alerts',
+          name: 'Oida Oiday Shift & Handover Alerts',
           description: '15-minute early shift reminders, handover approvals, and duty swaps',
           importance: 4,
           visibility: 1,
@@ -191,8 +191,8 @@ export async function syncShiftLocalReminders(
               SHIFT_REMINDER_ID_MIN,
               SHIFT_REMINDER_ID_SPAN,
             ),
-            title: `EMBER: ${win.label} starts in 15 min`,
-            body: `${row.shift_date} · Opens ${win.startTime} BDT. Open EMBER for Face Check-In.`,
+            title: `Oida Oiday: ${win.label} starts in 15 min`,
+            body: `${row.shift_date} · Opens ${win.startTime} BDT. Open Oida Oiday for Face Check-In.`,
             channelId: EMBER_NOTIFICATION_CHANNEL_ID,
             smallIcon: 'ic_stat_ember',
             iconColor: '#FF6A1A',

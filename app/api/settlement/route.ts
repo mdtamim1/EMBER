@@ -336,7 +336,7 @@ export async function POST(request: Request) {
           user_id: targetStaff.id,
           type: 'settlement_payout',
           title: `Shop Cash Recorded (${payload.inlinePayout.payoutType.replace(/_/g, ' ')})`,
-          body: `৳${amount} recorded on ${payload.settlementDate} in your EMBER account${payload.inlinePayout.notes ? `: ${payload.inlinePayout.notes}` : '.'}`,
+          body: `৳${amount} recorded on ${payload.settlementDate} in your Oida Oiday account${payload.inlinePayout.notes ? `: ${payload.inlinePayout.notes}` : '.'}`,
         }),
       ]);
     }
@@ -512,7 +512,7 @@ export async function POST(request: Request) {
           payload.payoutType === 'salary'
             ? 'Salary Payment Recorded'
             : `Shop Cash Recorded (${payload.payoutType.replace(/_/g, ' ')})`,
-        body: `৳${amount} added to your EMBER account on ${payload.payoutDate}${payload.notes ? `: ${payload.notes}` : '.'}`,
+        body: `৳${amount} added to your Oida Oiday account on ${payload.payoutDate}${payload.notes ? `: ${payload.notes}` : '.'}`,
       }),
     ]);
 

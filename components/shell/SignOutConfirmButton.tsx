@@ -85,7 +85,7 @@ export function SignOutConfirmButton({
         onClose={() => {
           if (!signingOut) setConfirmOpen(false);
         }}
-        title="Log Out of EMBER"
+        title="Log Out of Oida Oiday"
         size="sm"
         footer={
           <>

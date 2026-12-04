@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
 const publicEnvSchema = z.object({
-  NEXT_PUBLIC_APP_NAME: z.string().min(1).default('EMBER'),
+  NEXT_PUBLIC_APP_NAME: z.string().min(1).default('Oida Oiday'),
   NEXT_PUBLIC_APP_URL: z.string().url().default('http://localhost:3000'),
-  NEXT_PUBLIC_SHOP_NAME: z.string().min(1).default('EMBER Retail Flagship'),
+  NEXT_PUBLIC_SHOP_NAME: z.string().min(1).default('Oida Oiday'),
   NEXT_PUBLIC_SHOP_TIMEZONE: z.string().min(1).default('Asia/Dhaka'),
   NEXT_PUBLIC_ENABLE_SPLASH: z
     .enum(['true', 'false'])

@@ -255,7 +255,7 @@ export function ShopGeofenceMapPicker({
       <div className="grid gap-3 sm:grid-cols-3">
         <Input
           label="Shop Location Label"
-          placeholder="e.g. EMBER Flagship Shop"
+          placeholder="e.g. Oida Oiday Flagship Shop"
           value={locationLabel}
           onChange={(e) =>
             onChange({

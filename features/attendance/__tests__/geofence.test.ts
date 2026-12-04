@@ -10,7 +10,7 @@ const DHAKA_SHOP: ShopGeofenceConfig = {
   shopLatitude: 23.7465,
   shopLongitude: 90.376,
   shopRadiusMeters: 50,
-  shopLocationLabel: 'EMBER Flagship Shop, Dhanmondi',
+  shopLocationLabel: 'Oida Oiday Flagship Shop, Dhanmondi',
 };
 
 describe('Shop geofence distance and enforcement', () => {
@@ -57,7 +57,7 @@ describe('Shop geofence distance and enforcement', () => {
     expect(res.allowed).toBe(false);
     expect(res.code).toBe('OUTSIDE_GEOFENCE');
     expect(res.distanceMeters).toBeGreaterThan(250);
-    expect(res.reason).toContain('EMBER Flagship Shop, Dhanmondi');
+    expect(res.reason).toContain('Oida Oiday Flagship Shop, Dhanmondi');
   });
 
   it('rejects missing, stale, or unset shop locations when enabled', () => {

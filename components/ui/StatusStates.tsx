@@ -6,7 +6,7 @@ import { SkeletonCard, SkeletonRow } from './Skeleton';
 import { cn } from '@/lib/utils';
 
 export function LoadingState({
-  label = 'Synchronizing EMBER live status…',
+  label = 'Synchronizing Oida Oiday live status…',
   className,
 }: {
   label?: string;
@@ -57,7 +57,7 @@ export function EmptyState({
 
 export function ErrorState({
   title = 'Signal interrupted',
-  description = 'Could not reach the EMBER server. Please verify your connection and retry.',
+  description = 'Could not reach the Oida Oiday server. Please verify your connection and retry.',
   onRetry,
   className,
 }: {

@@ -4,7 +4,7 @@ export default function AdminLoading() {
   return (
     <div
       role="status"
-      aria-label="Loading EMBER owner command console"
+      aria-label="Loading Oida Oiday owner command console"
       className="mx-auto min-h-dvh max-w-6xl space-y-6 px-4 py-6 sm:px-6"
     >
       <span className="sr-only">Loading admin command panel and telemetry...</span>

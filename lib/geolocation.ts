@@ -112,7 +112,7 @@ export function mapLocationError(err: unknown): LocationErrorInfo {
   if (/MOCK_LOCATION/i.test(msg)) {
     return {
       title: 'Fake GPS / Mock Location Blocked',
-      message: 'EMBER detected an active Fake GPS or Mock Location provider on this device.',
+      message: 'Oida Oiday detected an active Fake GPS or Mock Location provider on this device.',
       tips: [
         'Turn off any Fake GPS or location spoofing apps on your phone.',
         'Open Android Settings -> Developer Options -> Select mock location app -> None, then tap Re-check Location inside the shop.',
@@ -124,10 +124,10 @@ export function mapLocationError(err: unknown): LocationErrorInfo {
     return {
       title: 'Location Permission Required',
       message:
-        'EMBER needs one-time location access to verify you are inside the shop before check-in.',
+        'Oida Oiday needs one-time location access to verify you are inside the shop before check-in.',
       tips: [
-        'Allow Location ("While using the app") once — EMBER will not keep asking again.',
-        'If blocked earlier, enable Location in Android Settings -> Apps -> EMBER -> Permissions.',
+        'Allow Location ("While using the app") once — Oida Oiday will not keep asking again.',
+        'If blocked earlier, enable Location in Android Settings -> Apps -> Oida Oiday -> Permissions.',
       ],
     };
   }

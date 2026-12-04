@@ -14,14 +14,14 @@ export function downloadSettlementMonthPdf(params: {
   staffAccounts: StaffAccountMonthlySummary[];
   shopName?: string;
 }) {
-  const { ledger, staffAccounts, shopName = 'EMBER Retail Operations' } = params;
+  const { ledger, staffAccounts, shopName = 'Oida Oiday' } = params;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
 
   doc.setFillColor(18, 12, 10);
   doc.rect(0, 0, 595, 92, 'F');
   doc.setTextColor(255, 179, 71);
   doc.setFontSize(18);
-  doc.text('EMBER · Money Settlement & Business Audit', 36, 40);
+  doc.text('Oida Oiday · Money Settlement & Business Audit', 36, 40);
   doc.setTextColor(215, 199, 191);
   doc.setFontSize(10);
   doc.text(

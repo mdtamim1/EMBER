@@ -99,7 +99,7 @@ export function CapacitorBridge() {
 
           lastBackPressMsRef.current = now;
           pushToast({
-            title: 'Press back again to exit EMBER',
+            title: 'Press back again to exit Oida Oiday',
             variant: 'info',
             durationMs: 1900,
           });

@@ -2,8 +2,8 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'EMBER Attendance & Shift Command',
-    short_name: 'EMBER',
+    name: 'Oida Oiday Attendance & Shift Command',
+    short_name: 'Oida Oiday',
     description:
       'Face-recognition staff attendance, shift handover approval, and duty swap system.',
     start_url: '/',

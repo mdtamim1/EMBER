@@ -26,16 +26,16 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: 'EMBER — Face Attendance & Shift Command',
-    template: '%s · EMBER',
+    default: 'Oida Oiday — Face Attendance & Shift Command',
+    template: '%s · Oida Oiday',
   },
   description:
-    'Premium face-recognition staff attendance, shift handover approval, and duty-swap ledger system.',
-  applicationName: 'EMBER',
+    'Oida Oiday face-recognition staff attendance, shift handover approval, duty-swap ledger, and money settlement system.',
+  applicationName: 'Oida Oiday',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'EMBER',
+    title: 'Oida Oiday',
   },
   icons: {
     icon: [

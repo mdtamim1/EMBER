@@ -367,7 +367,7 @@ export async function POST(request: Request) {
         failedCount: 0,
         canRequestManualReview: false,
         error: 'Biometric consent is required before using automated face recognition check-in.',
-        tips: ['Review and accept the EMBER Biometric Privacy Notice to scan live.'],
+        tips: ['Review and accept the Oida Oiday Biometric Privacy Notice to scan live.'],
       },
       { status: 403 },
     );

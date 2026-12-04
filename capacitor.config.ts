@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.ember.attendance',
-  appName: 'EMBER',
+  appName: 'Oida Oiday',
   webDir: 'capacitor-web',
   server: {
     url: 'https://ember-cyan-one.vercel.app/staff',

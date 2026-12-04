@@ -103,7 +103,8 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
           setPushState(perm === 'denied' ? 'denied' : 'unsubscribed');
           pushToast({
             title: 'Notification permission needed',
-            description: 'Enable notifications for EMBER in Android App Info -> Notifications.',
+            description:
+              'Enable notifications for Oida Oiday in Android App Info -> Notifications.',
             variant: 'warning',
           });
           return;
@@ -112,7 +113,7 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
         setPushState('subscribed');
         await deliverImmediateNativeNotification({
           idKey: `native-test-${Date.now()}`,
-          title: 'EMBER Shift Alerts Activated',
+          title: 'Oida Oiday Shift Alerts Activated',
           body: 'This Android device will notify you 15 min before scheduled shifts.',
           route: '/staff',
         });
@@ -219,7 +220,7 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
     try {
       const ok = await deliverImmediateNativeNotification({
         idKey: `native-ping-${Date.now()}`,
-        title: 'EMBER Shift Alert Check',
+        title: 'Oida Oiday Shift Alert Check',
         body: 'Mobile notifications, vibration, and channel alerts are active.',
         route: '/staff?tab=alerts',
       });
@@ -287,7 +288,7 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
                 ? '15-minute early shift alerts, handovers, and swaps deliver directly to this device.'
                 : pushState === 'denied'
                   ? nativeMode
-                    ? 'Open Android Settings -> Apps -> EMBER -> Notifications and allow notifications.'
+                    ? 'Open Android Settings -> Apps -> Oida Oiday -> Notifications and allow notifications.'
                     : 'Allow Notifications in your browser lock icon / site settings, then reload.'
                   : pushState === 'unsupported'
                     ? 'Install on Home Screen (HTTPS/localhost) to receive background Web Push alerts.'

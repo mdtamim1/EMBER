@@ -518,7 +518,9 @@ export function FaceCheckInScanner({
             <Flame className="h-4 w-4" />
           </span>
           <div>
-            <p className="font-display text-sm font-bold text-[#FFF7F2]">EMBER Face Check-In</p>
+            <p className="font-display text-sm font-bold text-[#FFF7F2]">
+              Oida Oiday Face Check-In
+            </p>
             <p className="text-[11px] text-[#9B8A82]">Automatic liveness &amp; biometric match</p>
           </div>
         </div>
@@ -702,7 +704,7 @@ export function FaceCheckInScanner({
                     Check-In Locked Offline
                   </h2>
                   <p className="mt-1 text-xs text-[#D7C7BF]">
-                    Your selfie and exact shop time are saved safely. EMBER will upload them
+                    Your selfie and exact shop time are saved safely. Oida Oiday will upload them
                     automatically as soon as mobile data or Wi-Fi connects.
                   </p>
                 </div>

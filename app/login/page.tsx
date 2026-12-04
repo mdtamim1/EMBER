@@ -100,7 +100,7 @@ export default function LoginPage() {
       const destRole = runningStaffApp ? 'staff' : resolvedRole;
 
       pushToast({
-        title: 'Signed In · Welcome to EMBER',
+        title: 'Signed In · Welcome to Oida Oiday',
         description:
           destRole === 'admin'
             ? 'Opening Admin Command Center.'
@@ -311,7 +311,7 @@ export default function LoginPage() {
         <main className="mx-auto grid max-w-5xl items-center gap-6 px-4 py-5 sm:gap-10 sm:px-6 sm:py-10 lg:grid-cols-[0.95fr_1.05fr] lg:py-16">
           <div className="flex flex-col items-center text-center lg:items-start lg:text-left">
             <Badge variant="ember" pulse icon={<Sparkles className="h-3 w-3" />}>
-              EMBER Attendance Access
+              Oida Oiday Attendance Access
             </Badge>
             <div className="my-2 hidden sm:my-4 sm:block">
               <FlameOrb mode={mode === 'signup' ? 'scanning' : 'idle'} size="md" />
@@ -321,7 +321,7 @@ export default function LoginPage() {
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-[#FFF7F2] sm:text-4xl">
               {mode === 'login'
-                ? 'Sign in to EMBER.'
+                ? 'Sign in to Oida Oiday.'
                 : signupStep === 'face'
                   ? 'Face Verification Setup.'
                   : 'Create your account.'}

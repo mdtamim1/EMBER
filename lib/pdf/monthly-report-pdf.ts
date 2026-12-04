@@ -12,14 +12,14 @@ export function downloadStaffMonthlyPdf(params: {
   row: StaffMonthlyAccountingRow;
   shopName?: string;
 }) {
-  const { reportMonth, row, shopName = 'EMBER Retail Operations' } = params;
+  const { reportMonth, row, shopName = 'Oida Oiday' } = params;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
 
   doc.setFillColor(18, 12, 10);
   doc.rect(0, 0, 595, 96, 'F');
   doc.setTextColor(255, 179, 71);
   doc.setFontSize(20);
-  doc.text('EMBER · Monthly Attendance & Duty Report', 40, 44);
+  doc.text('Oida Oiday · Monthly Attendance & Duty Report', 40, 44);
   doc.setTextColor(215, 199, 191);
   doc.setFontSize(10);
   doc.text(`${shopName} · Asia/Dhaka (Fridays Excluded) · Month: ${reportMonth}`, 40, 66);
@@ -58,7 +58,7 @@ export function downloadStaffMonthlyPdf(params: {
   doc.setFontSize(9);
   doc.setTextColor(120, 110, 105);
   doc.text(
-    `Generated from server-verified schedule & ledger records · EMBER Attendance`,
+    `Generated from server-verified schedule & ledger records · Oida Oiday Attendance`,
     40,
     y + 24,
   );
@@ -73,14 +73,14 @@ export function downloadAdminMonthlyPdf(params: {
   isLocked: boolean;
   shopName?: string;
 }) {
-  const { report, isLocked, shopName = 'EMBER Retail Operations' } = params;
+  const { report, isLocked, shopName = 'Oida Oiday' } = params;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
 
   doc.setFillColor(18, 12, 10);
   doc.rect(0, 0, 595, 96, 'F');
   doc.setTextColor(255, 179, 71);
   doc.setFontSize(18);
-  doc.text('EMBER · Shop Monthly Accounting Statement', 40, 42);
+  doc.text('Oida Oiday · Shop Monthly Accounting Statement', 40, 42);
   doc.setTextColor(215, 199, 191);
   doc.setFontSize(10);
   doc.text(
