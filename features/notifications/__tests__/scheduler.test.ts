@@ -79,4 +79,53 @@ describe('Phase 8 Pre-Shift Reminder Scheduler Engine', () => {
 
     expect(due).toHaveLength(0);
   });
+
+  it('triggers split-cover reminders at custom handover time (14:45 for 15:00) and skips absent_covered slots', () => {
+    const slots: ReminderScheduleSlot[] = [
+      {
+        id: 'sched-b-absent',
+        shiftDate: '2026-12-05',
+        shiftCode: 'B',
+        assignedStaffId: 'absent-staff',
+        status: 'closed',
+        isFridayClosed: false,
+        splitRole: 'absent_covered',
+      },
+      {
+        id: 'sched-c-split',
+        shiftDate: '2026-12-05',
+        shiftCode: 'C',
+        assignedStaffId: 'closing-staff',
+        status: 'scheduled',
+        isFridayClosed: false,
+        customStartTime: '15:00',
+        customEndTime: '22:00',
+        splitRole: 'evening_cover',
+      },
+    ];
+
+    // Before 14:45 -> none due
+    expect(
+      findDuePreShiftReminders({
+        slots,
+        existingReminderKeys: new Set(),
+        reminderMinutes: 15,
+        now: dhaka('2026-12-05T14:44:59'),
+      }),
+    ).toHaveLength(0);
+
+    // At 14:45 BDT -> fires for Shift C custom 15:00 start (and skips absent B)
+    const dueAt1445 = findDuePreShiftReminders({
+      slots,
+      existingReminderKeys: new Set(),
+      reminderMinutes: 15,
+      now: dhaka('2026-12-05T14:45:00'),
+    });
+    expect(dueAt1445).toHaveLength(1);
+    expect(dueAt1445[0].staffId).toBe('closing-staff');
+    expect(dueAt1445[0].shiftCode).toBe('C');
+    expect(dueAt1445[0].shiftStartAt.toISOString()).toBe(
+      dhaka('2026-12-05T15:00:00').toISOString(),
+    );
+  });
 });

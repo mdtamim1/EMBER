@@ -5,6 +5,7 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { Bell, CheckCheck, Volume2, VolumeX } from 'lucide-react';
 import { PushSubscriptionPrompt } from '@/components/notifications/PushSubscriptionPrompt';
 import { Badge, EmptyState, GlassCard, GlowButton, useToast } from '@/components/ui';
+import { playEmberAlarmRing, speakEmberReminder } from '@/lib/alarm-sound';
 import { SHOP_TIMEZONE } from '@/lib/constants';
 import { createClient } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
@@ -17,34 +18,8 @@ interface StaffNotificationsPanelProps {
   unreadCount: number;
   voiceAlertsEnabled: boolean;
   voiceReminderText: string;
+  reminderMinutes?: number;
   onRefresh: () => void;
-}
-
-function playFallbackChime() {
-  if (typeof window === 'undefined') return;
-  const AudioCtx = window.AudioContext;
-  if (!AudioCtx) return;
-  try {
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    for (const [offset, freq] of [
-      [0, 523.25],
-      [0.14, 659.25],
-    ] as const) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + offset);
-      gain.gain.setValueAtTime(0.08, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.25);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.28);
-    }
-  } catch {
-    // Ignore audio context autoplay errors
-  }
 }
 
 export function StaffNotificationsPanel({
@@ -52,6 +27,7 @@ export function StaffNotificationsPanel({
   unreadCount,
   voiceAlertsEnabled,
   voiceReminderText,
+  reminderMinutes = 15,
   onRefresh,
 }: StaffNotificationsPanelProps) {
   const { pushToast } = useToast();
@@ -95,25 +71,12 @@ export function StaffNotificationsPanel({
   };
 
   const handlePreviewVoice = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(voiceReminderText);
-      utterance.rate = 0.96;
-      utterance.pitch = 1.02;
-      window.speechSynthesis.speak(utterance);
-      pushToast({
-        title: 'Playing voice preview',
-        description: voiceReminderText,
-        variant: 'ember',
-      });
-      return;
-    }
-
-    playFallbackChime();
+    playEmberAlarmRing();
+    speakEmberReminder(voiceReminderText);
     pushToast({
-      title: 'Played chime fallback',
-      description: 'Voice alerts unavailable on this device.',
-      variant: 'info',
+      title: `Playing ${reminderMinutes}m alarm + voice preview`,
+      description: voiceReminderText,
+      variant: 'ember',
     });
   };
 
@@ -164,7 +127,7 @@ export function StaffNotificationsPanel({
 
   return (
     <div className="space-y-5">
-      <PushSubscriptionPrompt compact />
+      <PushSubscriptionPrompt compact reminderMinutes={reminderMinutes} />
 
       <GlassCard variant="ember" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">

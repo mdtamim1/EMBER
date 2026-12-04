@@ -94,7 +94,7 @@ export default async function StaffPortalPage() {
     supabase
       .from('shop_settings')
       .select(
-        'handover_timeout_minutes, voice_reminder_text, geofence_enabled, shop_latitude, shop_longitude, shop_radius_meters, shop_location_label',
+        'shift_reminder_minutes, handover_timeout_minutes, voice_reminder_text, geofence_enabled, shop_latitude, shop_longitude, shop_radius_meters, shop_location_label',
       )
       .eq('id', 1)
       .maybeSingle(),
@@ -113,6 +113,7 @@ export default async function StaffPortalPage() {
   const nameById = new Map(profiles.map((p) => [p.id, p.name]));
   const scheduleRows = scheduleRes.data ?? [];
   const rawHandovers = pendingHandoversRes.data ?? [];
+  const shiftReminderMinutes = settingsRes.data?.shift_reminder_minutes ?? 15;
   const handoverTimeoutMinutes = settingsRes.data?.handover_timeout_minutes ?? 15;
   const voiceReminderText =
     settingsRes.data?.voice_reminder_text ??
@@ -250,6 +251,7 @@ export default async function StaffPortalPage() {
       myPhotoSignedUrl={myPhotoSignedUrl}
       voiceAlertsEnabled={session.profile.voice_alerts_enabled ?? true}
       voiceReminderText={voiceReminderText}
+      shiftReminderMinutes={shiftReminderMinutes}
       hasPinConfigured={Boolean(session.profile.pin_hash)}
       pinUpdatedAt={session.profile.pin_updated_at ?? null}
       todayDhaka={todayDhaka}

@@ -1,13 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { BellOff, BellRing, CheckCircle2, Smartphone } from 'lucide-react';
+import { BellOff, BellRing, CheckCircle2, Clock, Smartphone, Volume2 } from 'lucide-react';
 import { Badge, GlassCard, GlowButton, useToast } from '@/components/ui';
 import {
-  deliverImmediateNativeNotification,
+  getExactAlarmStatus,
   getNativeNotificationPermission,
   isNativeApp,
+  requestExactAlarmSetting,
   requestNativeNotificationPermission,
+  triggerTestAlarmRing,
 } from '@/lib/capacitor';
 import { registerEmberServiceWorker, urlBase64ToUint8Array } from '@/lib/pwa';
 
@@ -15,14 +17,21 @@ type PushState = 'checking' | 'unsupported' | 'denied' | 'unsubscribed' | 'subsc
 
 interface PushSubscriptionPromptProps {
   compact?: boolean;
+  reminderMinutes?: number;
 }
 
-export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionPromptProps) {
+export function PushSubscriptionPrompt({
+  compact = false,
+  reminderMinutes = 15,
+}: PushSubscriptionPromptProps) {
   const { pushToast } = useToast();
   const [pushState, setPushState] = useState<PushState>('checking');
   const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
   const [deviceCount, setDeviceCount] = useState(0);
   const [nativeMode, setNativeMode] = useState(false);
+  const [exactAlarmState, setExactAlarmState] = useState<'granted' | 'denied' | 'prompt'>(
+    'granted',
+  );
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -31,8 +40,12 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
     async function inspectPush() {
       if (isNativeApp()) {
         if (active) setNativeMode(true);
-        const perm = await getNativeNotificationPermission();
+        const [perm, exactPerm] = await Promise.all([
+          getNativeNotificationPermission(),
+          getExactAlarmStatus(),
+        ]);
         if (!active) return;
+        setExactAlarmState(exactPerm);
         if (perm === 'granted') {
           setDeviceCount(1);
           setPushState('subscribed');
@@ -111,15 +124,12 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
         }
         setDeviceCount(1);
         setPushState('subscribed');
-        await deliverImmediateNativeNotification({
-          idKey: `native-test-${Date.now()}`,
-          title: 'Oida Oiday Shift Alerts Activated',
-          body: 'This Android device will notify you 15 min before scheduled shifts.',
-          route: '/staff',
-        });
+        const exactPerm = await getExactAlarmStatus();
+        setExactAlarmState(exactPerm);
+        await triggerTestAlarmRing(reminderMinutes);
         pushToast({
-          title: 'Native Android Alerts Activated',
-          description: '15-minute shift reminders & live handover notifications are ready.',
+          title: 'Native Android Alarm Activated',
+          description: `${reminderMinutes}-minute shift alarm ringtone & handover alerts are ready.`,
           variant: 'success',
         });
       } finally {
@@ -215,18 +225,41 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
     }
   };
 
-  const handleTestNativeNotification = async () => {
+  const handleTestAlarm = async () => {
     setBusy(true);
     try {
-      const ok = await deliverImmediateNativeNotification({
-        idKey: `native-ping-${Date.now()}`,
-        title: 'Oida Oiday Shift Alert Check',
-        body: 'Mobile notifications, vibration, and channel alerts are active.',
-        route: '/staff?tab=alerts',
-      });
+      const ok = await triggerTestAlarmRing(reminderMinutes);
       pushToast({
-        title: ok ? 'Test notification sent to drawer' : 'Unable to send test notification',
+        title: nativeMode
+          ? ok
+            ? 'Test duty alarm triggered'
+            : 'Allow notifications to test native alarm'
+          : 'Played alarm sound preview',
+        description: nativeMode
+          ? 'Check your sound/drawer — your phone will ring this tone before scheduled shifts.'
+          : 'Foreground alarm chime works cleanly when Staff Portal is open.',
         variant: ok ? 'success' : 'warning',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEnableExactAlarm = async () => {
+    setBusy(true);
+    try {
+      const status = await requestExactAlarmSetting();
+      setExactAlarmState(status);
+      pushToast({
+        title:
+          status === 'granted'
+            ? 'Exact alarm timing allowed'
+            : 'Open Alarms & Reminders permission',
+        description:
+          status === 'granted'
+            ? 'Alarms will fire cleanly on the exact minute even in phone sleep mode.'
+            : 'Allow Alarms & reminders in Android settings so shifts ring on time.',
+        variant: status === 'granted' ? 'success' : 'info',
       });
     } finally {
       setBusy(false);
@@ -305,25 +338,50 @@ export function PushSubscriptionPrompt({ compact = false }: PushSubscriptionProm
             leftIcon={<Smartphone className="h-3.5 w-3.5" />}
             onClick={handleEnablePush}
           >
-            {nativeMode ? 'Enable Native Alerts' : 'Enable Push Alerts'}
+            {nativeMode ? 'Enable Duty Alarm' : 'Enable Push Alerts'}
           </GlowButton>
         )}
 
         {pushState === 'subscribed' && !nativeMode && (
-          <GlowButton variant="secondary" size="sm" loading={busy} onClick={handleDisablePush}>
-            Disable on This Device
-          </GlowButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <GlowButton
+              variant="secondary"
+              size="sm"
+              loading={busy}
+              leftIcon={<Volume2 className="h-3.5 w-3.5 text-[#FFB347]" />}
+              onClick={handleTestAlarm}
+            >
+              Test Alarm
+            </GlowButton>
+            <GlowButton variant="secondary" size="sm" loading={busy} onClick={handleDisablePush}>
+              Disable on This Device
+            </GlowButton>
+          </div>
         )}
 
         {pushState === 'subscribed' && nativeMode && (
-          <GlowButton
-            variant="secondary"
-            size="sm"
-            loading={busy}
-            onClick={handleTestNativeNotification}
-          >
-            Test Alert Banner
-          </GlowButton>
+          <div className="flex flex-wrap items-center gap-2">
+            {exactAlarmState !== 'granted' && (
+              <GlowButton
+                variant="primary"
+                size="sm"
+                loading={busy}
+                leftIcon={<Clock className="h-3.5 w-3.5" />}
+                onClick={handleEnableExactAlarm}
+              >
+                Allow Exact Alarm
+              </GlowButton>
+            )}
+            <GlowButton
+              variant="secondary"
+              size="sm"
+              loading={busy}
+              leftIcon={<Volume2 className="h-3.5 w-3.5 text-[#FFB347]" />}
+              onClick={handleTestAlarm}
+            >
+              Test {reminderMinutes}m Alarm Ring
+            </GlowButton>
+          </div>
         )}
       </div>
     </GlassCard>

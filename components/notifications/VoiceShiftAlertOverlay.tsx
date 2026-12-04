@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BellRing, CheckCircle2, Volume2, X } from 'lucide-react';
+import { BellRing, CheckCircle2, Volume2, VolumeX, X } from 'lucide-react';
 import { FlameOrb } from '@/components/three';
 import { Badge, GlowButton, useToast } from '@/components/ui';
+import { playEmberAlarmRing, speakEmberReminder } from '@/lib/alarm-sound';
 import { triggerHaptic } from '@/lib/haptics';
 import { EMBER_SPRING } from '@/lib/motion';
 import type { Database } from '@/types/database';
@@ -16,32 +17,7 @@ interface VoiceShiftAlertOverlayProps {
   voiceAlertsEnabled: boolean;
   defaultVoiceText: string;
   onAcknowledgeComplete: () => void;
-}
-
-function playFallbackEmberChime() {
-  if (typeof window === 'undefined' || !window.AudioContext) return;
-  try {
-    const ctx = new window.AudioContext();
-    const t = ctx.currentTime;
-    for (const [offset, freq] of [
-      [0, 523.25],
-      [0.16, 659.25],
-      [0.32, 783.99],
-    ] as const) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t + offset);
-      gain.gain.setValueAtTime(0.11, t + offset);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.34);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t + offset);
-      osc.stop(t + offset + 0.38);
-    }
-  } catch {
-    // Ignore autoplay errors when user has not interacted yet
-  }
+  onDismissLocalAlert?: (id: string) => void;
 }
 
 export function VoiceShiftAlertOverlay({
@@ -49,11 +25,14 @@ export function VoiceShiftAlertOverlay({
   voiceAlertsEnabled,
   defaultVoiceText,
   onAcknowledgeComplete,
+  onDismissLocalAlert,
 }: VoiceShiftAlertOverlayProps) {
   const { pushToast } = useToast();
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
+  const [mutedRing, setMutedRing] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const spokenNotificationIdRef = useRef<string | null>(null);
+  const activeSoundTimerRef = useRef<number | null>(null);
+  const voiceTimeoutRef = useRef<number | null>(null);
 
   const activeAlert = useMemo(() => {
     return (
@@ -66,71 +45,88 @@ export function VoiceShiftAlertOverlay({
     );
   }, [notifications, dismissedIds]);
 
-  const speakAlert = useCallback((textToSpeak: string) => {
-    if (typeof window === 'undefined') return;
-    if ('speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(textToSpeak);
-        const voices = window.speechSynthesis.getVoices();
-        const preferredVoice =
-          voices.find((v) => v.lang.toLowerCase().startsWith('bn')) ??
-          voices.find((v) => v.lang.toLowerCase().startsWith('en'));
-        if (preferredVoice) utterance.voice = preferredVoice;
-        utterance.rate = 0.94;
-        utterance.pitch = 1.02;
-        utterance.onerror = () => playFallbackEmberChime();
-        window.speechSynthesis.speak(utterance);
-        return;
-      } catch {
-        playFallbackEmberChime();
-        return;
+  const ringAndSpeak = useCallback(
+    (textToSpeak: string) => {
+      playEmberAlarmRing();
+      triggerHaptic('warning');
+      if (voiceTimeoutRef.current !== null) {
+        window.clearTimeout(voiceTimeoutRef.current);
       }
+      if (voiceAlertsEnabled) {
+        voiceTimeoutRef.current = window.setTimeout(() => {
+          speakEmberReminder(textToSpeak);
+        }, 1050);
+      }
+    },
+    [voiceAlertsEnabled],
+  );
+
+  const stopAlarmLoop = useCallback(() => {
+    if (activeSoundTimerRef.current !== null) {
+      window.clearInterval(activeSoundTimerRef.current);
+      activeSoundTimerRef.current = null;
     }
-    playFallbackEmberChime();
+    if (voiceTimeoutRef.current !== null) {
+      window.clearTimeout(voiceTimeoutRef.current);
+      voiceTimeoutRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
   }, []);
 
   useEffect(() => {
-    if (!activeAlert || !voiceAlertsEnabled) return;
-    if (spokenNotificationIdRef.current === activeAlert.id) return;
-    spokenNotificationIdRef.current = activeAlert.id;
+    stopAlarmLoop();
+    if (!activeAlert || mutedRing) return;
 
     const text = activeAlert.voice_text || defaultVoiceText;
     const raf = window.requestAnimationFrame(() => {
-      speakAlert(text);
+      ringAndSpeak(text);
     });
+
+    // Repeat alarm bell + voice reminder every 8.5s until confirmed or muted
+    activeSoundTimerRef.current = window.setInterval(() => {
+      ringAndSpeak(text);
+    }, 8500);
 
     return () => {
       window.cancelAnimationFrame(raf);
+      stopAlarmLoop();
     };
-  }, [activeAlert, defaultVoiceText, speakAlert, voiceAlertsEnabled]);
+  }, [activeAlert, defaultVoiceText, mutedRing, ringAndSpeak, stopAlarmLoop]);
 
   const handleConfirmComing = async () => {
     if (!activeAlert) return;
     setConfirming(true);
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopAlarmLoop();
 
     try {
-      const res = await fetch('/api/notifications/acknowledge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notificationId: activeAlert.id }),
-      });
-      if (!res.ok) {
-        const errPayload = await res.json().catch(() => ({}));
-        throw new Error(errPayload.error ?? 'Could not confirm alert.');
+      const isLocalSynthetic = activeAlert.id.startsWith('local-alarm:');
+      if (isLocalSynthetic) {
+        onDismissLocalAlert?.(activeAlert.id);
+      } else {
+        const res = await fetch('/api/notifications/acknowledge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ notificationId: activeAlert.id }),
+        });
+        if (!res.ok) {
+          const errPayload = await res.json().catch(() => ({}));
+          throw new Error(errPayload.error ?? 'Could not confirm alert.');
+        }
       }
 
       setDismissedIds((prev) => [...prev, activeAlert.id]);
+      setMutedRing(false);
       triggerHaptic('success');
       pushToast({
         title: "Confirmed: I'm coming!",
-        description: 'Logged in delivery telemetry. See you at check-in.',
+        description: 'Duty alarm silenced. See you at check-in.',
         variant: 'success',
       });
-      onAcknowledgeComplete();
+      if (!isLocalSynthetic) {
+        onAcknowledgeComplete();
+      }
     } catch (err) {
       pushToast({
         title: 'Confirmation failed',
@@ -164,10 +160,12 @@ export function VoiceShiftAlertOverlay({
             <button
               type="button"
               onClick={() => {
-                if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                  window.speechSynthesis.cancel();
+                stopAlarmLoop();
+                if (activeAlert.id.startsWith('local-alarm:')) {
+                  onDismissLocalAlert?.(activeAlert.id);
                 }
                 setDismissedIds((prev) => [...prev, activeAlert.id]);
+                setMutedRing(false);
               }}
               aria-label="Snooze alert"
               className="absolute top-4 right-4 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#9B8A82] hover:text-[#FFF7F2]"
@@ -206,15 +204,37 @@ export function VoiceShiftAlertOverlay({
                 I&apos;m coming
               </GlowButton>
 
-              <GlowButton
-                variant="secondary"
-                size="sm"
-                fullWidth
-                leftIcon={<Volume2 className="h-4 w-4 text-[#FFB347]" />}
-                onClick={() => speakAlert(activeAlert.voice_text || defaultVoiceText)}
-              >
-                Replay Voice Alert
-              </GlowButton>
+              <div className="grid grid-cols-2 gap-2">
+                <GlowButton
+                  variant="secondary"
+                  size="sm"
+                  fullWidth
+                  leftIcon={<Volume2 className="h-4 w-4 text-[#FFB347]" />}
+                  onClick={() => {
+                    setMutedRing(false);
+                    ringAndSpeak(activeAlert.voice_text || defaultVoiceText);
+                  }}
+                >
+                  Replay Alarm
+                </GlowButton>
+
+                <GlowButton
+                  variant="secondary"
+                  size="sm"
+                  fullWidth
+                  leftIcon={<VolumeX className="h-4 w-4 text-[#9B8A82]" />}
+                  onClick={() => {
+                    if (mutedRing) {
+                      setMutedRing(false);
+                    } else {
+                      setMutedRing(true);
+                      stopAlarmLoop();
+                    }
+                  }}
+                >
+                  {mutedRing ? 'Unmute Ring' : 'Mute Ring'}
+                </GlowButton>
+              </div>
             </div>
           </motion.div>
         </motion.div>

@@ -33,6 +33,7 @@ const config: CapacitorConfig = {
     LocalNotifications: {
       smallIcon: 'ic_stat_ember',
       iconColor: '#FF6A1A',
+      sound: 'ember_alarm.wav',
     },
   },
 };

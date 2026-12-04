@@ -44,7 +44,12 @@ import {
 import { computeColleagueBalances, computeStaffDutyHours } from '@/features/ledger';
 import { buildMonthlyAccountingReport } from '@/features/reports';
 import { formatBdt } from '@/features/settlement';
-import { deliverImmediateNativeNotification, syncShiftLocalReminders } from '@/lib/capacitor';
+import {
+  deliverImmediateNativeNotification,
+  isNativeApp,
+  requestNativeNotificationPermissionOnce,
+  syncShiftLocalReminders,
+} from '@/lib/capacitor';
 import { SHOP_TIMEZONE } from '@/lib/constants';
 import type { ShopGeofenceConfig } from '@/lib/geofence';
 import { getPendingOfflineQueue, refreshOfflineBootstrapContext } from '@/lib/offline-queue';
@@ -69,6 +74,8 @@ type LedgerRow = Database['public']['Tables']['ledger_entries']['Row'];
 type NotificationRow = Database['public']['Tables']['notifications']['Row'];
 type SwapRow = Database['public']['Tables']['swap_requests']['Row'];
 
+const LOCAL_ALARM_DISMISS_PREFIX = 'ember_local_alarm_ack_v1:';
+
 interface StaffPortalClientProps {
   userId: string;
   role: UserRole;
@@ -78,6 +85,7 @@ interface StaffPortalClientProps {
   myPhotoSignedUrl: string | null;
   voiceAlertsEnabled: boolean;
   voiceReminderText: string;
+  shiftReminderMinutes?: number;
   hasPinConfigured: boolean;
   pinUpdatedAt: string | null;
   todayDhaka: string;
@@ -206,6 +214,7 @@ export function StaffPortalClient({
   myPhotoSignedUrl,
   voiceAlertsEnabled,
   voiceReminderText,
+  shiftReminderMinutes = 15,
   hasPinConfigured,
   pinUpdatedAt,
   todayDhaka,
@@ -231,6 +240,7 @@ export function StaffPortalClient({
   const [coverModalScheduleId, setCoverModalScheduleId] = useState<string | null>(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncingOffline, setSyncingOffline] = useState(false);
+  const [dismissedLocalAlarms, setDismissedLocalAlarms] = useState<string[]>([]);
   const seenNotifIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
@@ -256,8 +266,19 @@ export function StaffPortalClient({
   }, [activeTab, coverModalOpen, scannerOpen]);
 
   useEffect(() => {
-    void syncShiftLocalReminders(schedule, userId);
-  }, [schedule, userId]);
+    let active = true;
+    const setupNativeAlarms = async () => {
+      if (isNativeApp()) {
+        await requestNativeNotificationPermissionOnce();
+      }
+      if (!active) return;
+      await syncShiftLocalReminders(schedule, userId, shiftReminderMinutes);
+    };
+    void setupNativeAlarms();
+    return () => {
+      active = false;
+    };
+  }, [schedule, userId, shiftReminderMinutes]);
 
   useEffect(() => {
     let active = true;
@@ -441,6 +462,109 @@ export function StaffPortalClient({
     [profiles],
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const timer = window.setTimeout(() => {
+      try {
+        const persisted: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const key = window.localStorage.key(i);
+          if (
+            key?.startsWith(LOCAL_ALARM_DISMISS_PREFIX) &&
+            window.localStorage.getItem(key) === '1'
+          ) {
+            persisted.push(key.slice(LOCAL_ALARM_DISMISS_PREFIX.length));
+          }
+        }
+        if (persisted.length > 0) {
+          setDismissedLocalAlarms((prev) => Array.from(new Set([...prev, ...persisted])));
+        }
+      } catch {
+        // Ignore storage read restrictions
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const localDueAlarm = useMemo<NotificationRow | null>(() => {
+    if (liveNowMs === null || todayClosed) return null;
+    const leadMinutes = Math.max(1, Math.min(120, Math.round(shiftReminderMinutes)));
+    const leadMs = leadMinutes * 60_000;
+
+    // Skip local trigger when an unread server shift reminder is already active
+    if (notifications.some((n) => !n.read_at && n.type === 'shift_reminder')) {
+      return null;
+    }
+
+    const dueSlot = todayMyShifts.find((slot) => {
+      if (
+        slot.is_friday_closed ||
+        slot.status !== 'scheduled' ||
+        slot.split_role === 'absent_covered'
+      ) {
+        return false;
+      }
+      const win = resolveScheduleSlotWindow(slot);
+      const startMs = Date.parse(`${slot.shift_date}T${win.startTime}:00+06:00`);
+      const triggerMs = startMs - leadMs;
+      if (!Number.isFinite(startMs) || liveNowMs < triggerMs || liveNowMs >= startMs) {
+        return false;
+      }
+      const localId = `local-alarm:${slot.id}:${slot.shift_date}:${slot.shift_code}`;
+      return !dismissedLocalAlarms.includes(localId);
+    });
+
+    if (!dueSlot) return null;
+
+    const win = resolveScheduleSlotWindow(dueSlot);
+    const startMs = Date.parse(`${dueSlot.shift_date}T${win.startTime}:00+06:00`);
+    const localId = `local-alarm:${dueSlot.id}:${dueSlot.shift_date}:${dueSlot.shift_code}`;
+    const minsLeft = Math.max(1, Math.ceil((startMs - liveNowMs) / 60_000));
+    const firstName = userName.split(' ')[0] || 'Staff';
+
+    return {
+      id: localId,
+      user_id: userId,
+      type: 'shift_reminder',
+      title: `Duty Alarm: Shift ${dueSlot.shift_code} in ${minsLeft} min`,
+      body: `${firstName}, your ${win.label} (${win.startTime}–${win.endTime} BDT) starts at ${win.startTime}.`,
+      voice_text: `${firstName}, ${voiceReminderText}`,
+      payload: {
+        shiftDate: dueSlot.shift_date,
+        shiftCode: dueSlot.shift_code,
+        isLocalAlarm: true,
+      },
+      read_at: null,
+      created_at: new Date(liveNowMs).toISOString(),
+    };
+  }, [
+    dismissedLocalAlarms,
+    liveNowMs,
+    notifications,
+    shiftReminderMinutes,
+    todayClosed,
+    todayMyShifts,
+    userId,
+    userName,
+    voiceReminderText,
+  ]);
+
+  const overlayNotifications = useMemo(
+    () => (localDueAlarm ? [localDueAlarm, ...notifications] : notifications),
+    [localDueAlarm, notifications],
+  );
+
+  const handleDismissLocalAlarm = (id: string) => {
+    setDismissedLocalAlarms((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(`${LOCAL_ALARM_DISMISS_PREFIX}${id}`, '1');
+      } catch {
+        // Ignore storage write restrictions
+      }
+    }
+  };
+
   const eligibleCoverShifts = useMemo(() => {
     const compareMs = liveNowMs ?? Date.parse(`${todayDhaka}T00:00:00+06:00`);
     return schedule.filter((row) => {
@@ -485,10 +609,11 @@ export function StaffPortalClient({
       />
 
       <VoiceShiftAlertOverlay
-        notifications={notifications}
+        notifications={overlayNotifications}
         voiceAlertsEnabled={voiceAlertsEnabled}
         defaultVoiceText={voiceReminderText}
         onAcknowledgeComplete={() => router.refresh()}
+        onDismissLocalAlert={handleDismissLocalAlarm}
       />
 
       <StaffShell
@@ -570,7 +695,7 @@ export function StaffPortalClient({
                 </GlassCard>
               )}
 
-              <PushSubscriptionPrompt compact />
+              <PushSubscriptionPrompt compact reminderMinutes={shiftReminderMinutes} />
 
               <HandoverStatusCards
                 pendingOutgoing={pendingOutgoingHandovers}
@@ -1090,6 +1215,7 @@ export function StaffPortalClient({
               unreadCount={unreadCount}
               voiceAlertsEnabled={voiceAlertsEnabled}
               voiceReminderText={voiceReminderText}
+              reminderMinutes={shiftReminderMinutes}
               onRefresh={() => router.refresh()}
             />
           )}

@@ -3,17 +3,21 @@
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { LocalNotifications, type ScheduleOptions } from '@capacitor/local-notifications';
 import { SplashScreen } from '@capacitor/splash-screen';
+import { playEmberAlarmRing } from '@/lib/alarm-sound';
 import { resolveScheduleSlotWindow } from '@/lib/shift-windows';
 import type { Database } from '@/types/database';
 
 type ScheduleRow = Database['public']['Tables']['schedule']['Row'];
 
 export const EMBER_NOTIFICATION_CHANNEL_ID = 'ember_shift_alerts';
+export const EMBER_ALARM_CHANNEL_ID = 'ember_shift_alarm_v2';
+export const EMBER_ALARM_SOUND = 'ember_alarm.wav';
 
 const SHIFT_REMINDER_ID_MIN = 200_000_000;
 const SHIFT_REMINDER_ID_SPAN = 99_999_999;
 const LIVE_ALERT_ID_MIN = 300_000_000;
 const LIVE_ALERT_ID_SPAN = 99_999_999;
+const NATIVE_NOTIF_PROMPT_KEY = 'ember_native_alarm_prompted_v1';
 
 let channelReadyPromise: Promise<void> | null = null;
 
@@ -38,7 +42,7 @@ function hashToPositiveInt(input: string, base: number, span: number): number {
   return base + (Math.abs(hash) % span);
 }
 
-/** Ensures the high-importance Android notification channel exists once per session. */
+/** Ensures high-importance Android notification & alarm channels exist once per session. */
 export async function ensureEmberNotificationChannel(): Promise<void> {
   if (!isNativeApp()) return;
   if (channelReadyPromise) return channelReadyPromise;
@@ -46,16 +50,29 @@ export async function ensureEmberNotificationChannel(): Promise<void> {
   channelReadyPromise = (async () => {
     try {
       if (Capacitor.getPlatform() === 'android') {
-        await LocalNotifications.createChannel({
-          id: EMBER_NOTIFICATION_CHANNEL_ID,
-          name: 'Oida Oiday Shift & Handover Alerts',
-          description: '15-minute early shift reminders, handover approvals, and duty swaps',
-          importance: 4,
-          visibility: 1,
-          lights: true,
-          lightColor: '#FF6A1A',
-          vibration: true,
-        });
+        await Promise.all([
+          LocalNotifications.createChannel({
+            id: EMBER_NOTIFICATION_CHANNEL_ID,
+            name: 'Oida Oiday Shift & Handover Alerts',
+            description: 'Live handover approvals, swaps, and shift updates',
+            importance: 4,
+            visibility: 1,
+            lights: true,
+            lightColor: '#FF6A1A',
+            vibration: true,
+          }),
+          LocalNotifications.createChannel({
+            id: EMBER_ALARM_CHANNEL_ID,
+            name: 'Oida Oiday Duty Alarm (15m Before Shift)',
+            description: 'Loud pre-shift duty alarm ringtone 15 minutes before duty starts',
+            importance: 5,
+            visibility: 1,
+            sound: EMBER_ALARM_SOUND,
+            lights: true,
+            lightColor: '#FF6A1A',
+            vibration: true,
+          }),
+        ]);
       }
     } catch {
       // Ignore on unsupported webviews
@@ -104,12 +121,57 @@ export async function requestNativeNotificationPermission(): Promise<
   }
 }
 
+/** Prompts for Android notification permission automatically once per install if still 'prompt'. */
+export async function requestNativeNotificationPermissionOnce(): Promise<
+  'granted' | 'denied' | 'prompt'
+> {
+  if (!isNativeApp()) return 'prompt';
+  const current = await getNativeNotificationPermission();
+  if (current !== 'prompt') return current;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage.getItem(NATIVE_NOTIF_PROMPT_KEY)) {
+      return current;
+    }
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(NATIVE_NOTIF_PROMPT_KEY, '1');
+    }
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+  return requestNativeNotificationPermission();
+}
+
+export async function getExactAlarmStatus(): Promise<'granted' | 'denied' | 'prompt'> {
+  if (!isNativeApp() || Capacitor.getPlatform() !== 'android') return 'granted';
+  try {
+    const status = await LocalNotifications.checkExactNotificationSetting();
+    if (status.exact_alarm === 'granted') return 'granted';
+    if (status.exact_alarm === 'denied') return 'denied';
+    return 'prompt';
+  } catch {
+    return 'prompt';
+  }
+}
+
+export async function requestExactAlarmSetting(): Promise<'granted' | 'denied' | 'prompt'> {
+  if (!isNativeApp() || Capacitor.getPlatform() !== 'android') return 'granted';
+  try {
+    const status = await LocalNotifications.changeExactNotificationSetting();
+    if (status.exact_alarm === 'granted') return 'granted';
+    if (status.exact_alarm === 'denied') return 'denied';
+    return 'prompt';
+  } catch {
+    return 'prompt';
+  }
+}
+
 /** Fires an immediate Android/iOS local notification banner in the system tray. */
 export async function deliverImmediateNativeNotification(params: {
   idKey: string;
   title: string;
   body: string;
   route?: string;
+  alarm?: boolean;
 }): Promise<boolean> {
   if (!isNativeApp()) return false;
   try {
@@ -118,16 +180,20 @@ export async function deliverImmediateNativeNotification(params: {
 
     await ensureEmberNotificationChannel();
     const id = hashToPositiveInt(params.idKey, LIVE_ALERT_ID_MIN, LIVE_ALERT_ID_SPAN);
+    const useAlarm = Boolean(params.alarm);
     const options: ScheduleOptions = {
       notifications: [
         {
           id,
           title: params.title,
           body: params.body,
-          channelId: EMBER_NOTIFICATION_CHANNEL_ID,
+          channelId: useAlarm ? EMBER_ALARM_CHANNEL_ID : EMBER_NOTIFICATION_CHANNEL_ID,
+          sound: useAlarm ? EMBER_ALARM_SOUND : undefined,
+          foreground: true,
           smallIcon: 'ic_stat_ember',
           iconColor: '#FF6A1A',
-          schedule: { at: new Date(Date.now() + 150) },
+          isExactNotification: false,
+          schedule: { at: new Date(Date.now() + 250) },
           extra: { route: params.route ?? '/staff?tab=alerts' },
         },
       ],
@@ -139,13 +205,27 @@ export async function deliverImmediateNativeNotification(params: {
   }
 }
 
+/** Plays the foreground duty alarm ringtone and fires a native alarm notification on Android. */
+export async function triggerTestAlarmRing(leadMinutes = 15): Promise<boolean> {
+  playEmberAlarmRing();
+  if (!isNativeApp()) return true;
+  return deliverImmediateNativeNotification({
+    idKey: `alarm-test-${Date.now()}`,
+    title: `Oida Oiday ${leadMinutes}m Duty Alarm Test`,
+    body: 'Duty alarm ringtone active! Check-in reminder will ring before your shift.',
+    route: '/staff',
+    alarm: true,
+  });
+}
+
 /**
- * Syncs local Android alarms 15 minutes before assigned upcoming scheduled shifts
- * so staff receive reliable shift reminders even if background Web Push is unavailable.
+ * Syncs local Android alarms `leadMinutes` (default 15m) + an urgent 5m backup before upcoming
+ * assigned scheduled shifts so staff get loud exact alarms even when locked or offline.
  */
 export async function syncShiftLocalReminders(
   schedule: ScheduleRow[],
   staffId: string,
+  leadMinutes = 15,
 ): Promise<void> {
   if (!isNativeApp()) return;
 
@@ -154,6 +234,9 @@ export async function syncShiftLocalReminders(
     if (perm !== 'granted') return;
 
     await ensureEmberNotificationChannel();
+    const exactState = await getExactAlarmStatus();
+    const exactAllowed = exactState === 'granted';
+    const clampedLeadMinutes = Math.max(1, Math.min(120, Math.round(leadMinutes)));
 
     const pending = await LocalNotifications.getPending();
     const existingIds = pending.notifications
@@ -180,27 +263,55 @@ export async function syncShiftLocalReminders(
       .flatMap((row) => {
         const win = resolveScheduleSlotWindow(row);
         const startMs = Date.parse(`${row.shift_date}T${win.startTime}:00+06:00`);
-        const triggerMs = startMs - 15 * 60 * 1000;
-        if (!Number.isFinite(triggerMs) || triggerMs <= nowMs + 15_000 || triggerMs > horizonMs) {
-          return [];
-        }
+        if (!Number.isFinite(startMs)) return [];
 
-        return [
-          {
+        const alarms: ScheduleOptions['notifications'] = [];
+        const primaryTriggerMs = startMs - clampedLeadMinutes * 60 * 1000;
+
+        if (primaryTriggerMs > nowMs + 10_000 && primaryTriggerMs <= horizonMs) {
+          alarms.push({
             id: hashToPositiveInt(
-              `${row.id}:${row.shift_date}:${row.shift_code}`,
+              `${row.id}:${row.shift_date}:${row.shift_code}:${clampedLeadMinutes}`,
               SHIFT_REMINDER_ID_MIN,
               SHIFT_REMINDER_ID_SPAN,
             ),
-            title: `Oida Oiday: ${win.label} starts in 15 min`,
-            body: `${row.shift_date} · Opens ${win.startTime} BDT. Open Oida Oiday for Face Check-In.`,
-            channelId: EMBER_NOTIFICATION_CHANNEL_ID,
+            title: `Duty Alarm: ${win.label} in ${clampedLeadMinutes} min`,
+            body: `${row.shift_date} · Starts ${win.startTime} BDT. Get ready for Face Check-In.`,
+            channelId: EMBER_ALARM_CHANNEL_ID,
+            sound: EMBER_ALARM_SOUND,
+            foreground: true,
             smallIcon: 'ic_stat_ember',
             iconColor: '#FF6A1A',
-            schedule: { at: new Date(triggerMs), allowWhileIdle: true },
+            isExactNotification: exactAllowed,
+            schedule: { at: new Date(primaryTriggerMs), allowWhileIdle: true },
             extra: { route: '/staff' },
-          },
-        ];
+          });
+        }
+
+        if (clampedLeadMinutes >= 8) {
+          const urgentTriggerMs = startMs - 5 * 60 * 1000;
+          if (urgentTriggerMs > nowMs + 10_000 && urgentTriggerMs <= horizonMs) {
+            alarms.push({
+              id: hashToPositiveInt(
+                `${row.id}:${row.shift_date}:${row.shift_code}:urgent5`,
+                SHIFT_REMINDER_ID_MIN,
+                SHIFT_REMINDER_ID_SPAN,
+              ),
+              title: `Final Duty Call: ${win.label} in 5 min!`,
+              body: `${row.shift_date} · Starts ${win.startTime} BDT. Open Oida Oiday to check in.`,
+              channelId: EMBER_ALARM_CHANNEL_ID,
+              sound: EMBER_ALARM_SOUND,
+              foreground: true,
+              smallIcon: 'ic_stat_ember',
+              iconColor: '#FF6A1A',
+              isExactNotification: exactAllowed,
+              schedule: { at: new Date(urgentTriggerMs), allowWhileIdle: true },
+              extra: { route: '/staff' },
+            });
+          }
+        }
+
+        return alarms;
       });
 
     if (notifications.length > 0) {
