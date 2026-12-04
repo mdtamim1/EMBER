@@ -4,6 +4,7 @@ import {
   buildSettlementMonthCsv,
   buildSettlementMonthLedger,
   calculateTodaySell,
+  computeEmployeeAccountsForMonth,
   computeStaffAccountsForMonth,
   type DailyMoneySettlementLike,
   type StaffPayoutLike,
@@ -218,5 +219,54 @@ describe('Money Settlement Calculation Engine', () => {
 
     expect(ledger.days[0]?.employTotalBdt).toBe(1500);
     expect(ledger.days[0]?.todaySellBdt).toBe(6500);
+  });
+
+  it('tracks separate shop_employees (kormocari) salaries and mid-month cash advances independently of app staff', () => {
+    const accounts = computeEmployeeAccountsForMonth({
+      employees: [
+        {
+          id: 'emp-1',
+          name: 'Karim Mia',
+          phone: '01700000001',
+          designation: 'Shop Helper',
+          monthly_base_salary_bdt: 9000,
+          active: true,
+        },
+      ],
+      payoutsInMonth: [
+        {
+          id: 'ep-1',
+          settlement_id: 'set-1',
+          payout_date: '2026-12-04',
+          month_key: '2026-12',
+          staff_id: null,
+          employee_id: 'emp-1',
+          amount_bdt: 1000,
+          payout_type: 'advance',
+          notes: 'Took 1000 from shop',
+          created_by: 'admin',
+          created_at: '2026-12-04T11:00:00Z',
+        },
+        {
+          id: 'ep-2',
+          settlement_id: 'set-2',
+          payout_date: '2026-12-30',
+          month_key: '2026-12',
+          staff_id: null,
+          employee_id: 'emp-1',
+          amount_bdt: 8000,
+          payout_type: 'salary',
+          notes: 'Month-end salary close',
+          created_by: 'admin',
+          created_at: '2026-12-30T20:00:00Z',
+        },
+      ],
+    });
+
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.employeeName).toBe('Karim Mia');
+    expect(accounts[0]?.advancesAndAllowancesBdt).toBe(1000);
+    expect(accounts[0]?.salaryPaidBdt).toBe(8000);
+    expect(accounts[0]?.remainingSalaryDueBdt).toBe(0);
   });
 });

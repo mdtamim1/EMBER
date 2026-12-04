@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { Banknote, BarChart3, CheckCircle2, Eye, KeyRound, Lock, Plus, Wallet } from 'lucide-react';
+import { Banknote, BarChart3, Eye, KeyRound, Lock, Plus, Users, Wallet } from 'lucide-react';
 import { Badge, GlassCard, GlowButton, useToast } from '@/components/ui';
 import { formatBdt, type ComputedSettlementDay } from '@/features/settlement';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
@@ -14,7 +14,7 @@ import {
   SettlementDateWiseTable,
 } from './SettlementSharedViews';
 
-type StaffSettlementSubTab = 'my_account' | 'sheet' | 'audit';
+type StaffSettlementSubTab = 'sheet' | 'employees' | 'audit';
 
 export function StaffMoneySettlementPanel({
   initialWorkspace,
@@ -61,7 +61,7 @@ export function StaffMoneySettlementPanel({
 
   useEmberRealtime({
     channelName: `ember-staff-settlement-${workspace.selectedMonthKey}`,
-    tables: ['daily_money_settlements', 'money_staff_payouts'],
+    tables: ['daily_money_settlements', 'money_staff_payouts', 'shop_employees'],
     onChange: () => {
       void reloadWorkspace(workspace.selectedMonthKey, workspace.selectedYear);
     },
@@ -81,12 +81,11 @@ export function StaffMoneySettlementPanel({
 
   const {
     monthLedger,
-    staffAccounts,
-    colleagueOptions,
+    employeeAccounts,
+    employeeOptions,
     viewerCanEnterDailySettlement,
     todayDhaka,
   } = workspace;
-  const myAccount = staffAccounts[0] ?? null;
   const todayExisting = monthLedger.days.find((d) => d.settlementDate === todayDhaka) ?? null;
   const isTodayLockedByAdmin = Boolean(todayExisting?.isAdminVerified);
   const canEditTodayNow = viewerCanEnterDailySettlement && !isTodayLockedByAdmin;
@@ -94,7 +93,7 @@ export function StaffMoneySettlementPanel({
 
   return (
     <div className="space-y-4">
-      {/* Access Mode Banner */}
+      {/* Partner Access Mode Banner */}
       <GlassCard
         variant={viewerCanEnterDailySettlement ? 'ember' : 'default'}
         className="flex flex-wrap items-center justify-between gap-3"
@@ -117,7 +116,7 @@ export function StaffMoneySettlementPanel({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-base font-bold text-[#FFF7F2]">
-                Shop Money Hishab &amp; My Account
+                Shop Hishab &amp; Business Audit
               </h2>
               <Badge variant={viewerCanEnterDailySettlement ? 'approved' : 'neutral'}>
                 {viewerCanEnterDailySettlement
@@ -131,8 +130,8 @@ export function StaffMoneySettlementPanel({
               {viewerCanEnterDailySettlement
                 ? isTodayLockedByAdmin
                   ? 'Today’s hishab has been audited and locked by Shop Owner.'
-                  : `Shop Owner granted temporary access to enter today’s (${todayDhaka}) regular hishab only. Past dates remain permanently locked.`
-                : 'Read-only access to shop calendar folders, daily hishab, and your personal salary/advance ledger.'}
+                  : `Shop Owner granted temporary Leave Mode access to enter today’s (${todayDhaka}) regular hishab only. Past dates remain locked.`
+                : 'Partner View Mode: inspect monthly folders, daily sales, expenses, utility bills, and kormocari salaries.'}
             </p>
           </div>
         </div>
@@ -153,47 +152,33 @@ export function StaffMoneySettlementPanel({
         )}
       </GlassCard>
 
-      {/* My Personal Money & Salary Highlight */}
-      {myAccount && (
-        <GlassCard variant="default" className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Wallet className="h-4 w-4 text-[#FFB347]" />
-              <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
-                My Salary &amp; Cash Account ({monthLedger.monthLabel})
-              </h3>
-            </div>
-            <Badge variant="gold">Personal Account</Badge>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
-              <span className="block text-[9px] text-[#9B8A82] uppercase">Base Salary</span>
-              <span className="font-mono text-sm font-bold text-[#FFF7F2]">
-                {formatBdt(myAccount.monthlyBaseSalaryBdt)}
-              </span>
-            </div>
-            <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
-              <span className="block text-[9px] text-[#9B8A82] uppercase">Taken Mid-Month</span>
-              <span className="font-mono text-sm font-bold text-amber-300">
-                {formatBdt(myAccount.advancesAndAllowancesBdt)}
-              </span>
-            </div>
-            <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
-              <span className="block text-[9px] text-[#9B8A82] uppercase">Salary Paid</span>
-              <span className="font-mono text-sm font-bold text-emerald-300">
-                {formatBdt(myAccount.salaryPaidBdt)}
-              </span>
-            </div>
-            <div className="rounded-xl border border-[#FF6A1A]/25 bg-[#FF6A1A]/10 p-2.5">
-              <span className="block text-[9px] text-[#FFB347] uppercase">Remaining Due</span>
-              <span className="font-mono text-sm font-bold text-[#FFB347]">
-                {formatBdt(myAccount.remainingSalaryDueBdt)}
-              </span>
-            </div>
-          </div>
+      {/* Month Headline Totals for Share Partners */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <GlassCard variant="default" className="space-y-0.5 p-3">
+          <span className="text-[10px] text-[#9B8A82] uppercase">Month Sell</span>
+          <p className="font-mono text-base font-bold text-emerald-300">
+            {formatBdt(monthLedger.totals.totalSellBdt)}
+          </p>
         </GlassCard>
-      )}
+        <GlassCard variant="default" className="space-y-0.5 p-3">
+          <span className="text-[10px] text-[#9B8A82] uppercase">Expenses</span>
+          <p className="font-mono text-base font-bold text-[#FFF7F2]">
+            {formatBdt(monthLedger.totals.totalExpensesBdt)}
+          </p>
+        </GlassCard>
+        <GlassCard variant="default" className="space-y-0.5 p-3">
+          <span className="text-[10px] text-[#9B8A82] uppercase">Employ Paid</span>
+          <p className="font-mono text-base font-bold text-amber-300">
+            {formatBdt(monthLedger.totals.totalEmployBdt)}
+          </p>
+        </GlassCard>
+        <GlassCard variant="default" className="space-y-0.5 p-3">
+          <span className="text-[10px] text-[#9B8A82] uppercase">Savings</span>
+          <p className="font-mono text-base font-bold text-[#FFB347]">
+            {formatBdt(monthLedger.totals.totalSavingsBdt)}
+          </p>
+        </GlassCard>
+      </div>
 
       {/* Calendar Monthly Folders */}
       <MonthlyCalendarFoldersGrid
@@ -205,12 +190,12 @@ export function StaffMoneySettlementPanel({
         onSelectMonth={handleSelectMonth}
       />
 
-      {/* Staff Sub-Tabs */}
+      {/* Staff Partner Sub-Tabs */}
       <div className="flex flex-wrap gap-1.5 rounded-2xl border border-white/[0.08] bg-[#120C0A]/85 p-1.5">
         {(
           [
             { key: 'sheet', label: 'Daily Hishab', icon: Banknote },
-            { key: 'my_account', label: 'My Cash & Salary Log', icon: Wallet },
+            { key: 'employees', label: 'Employ (Kormocari)', icon: Users },
             { key: 'audit', label: 'Bills & Audit View', icon: BarChart3 },
           ] as const
         ).map((tab) => {
@@ -246,7 +231,7 @@ export function StaffMoneySettlementPanel({
               selectedMonthKey={workspace.selectedMonthKey}
               carryInFromPriorMonthBdt={monthLedger.carryInFromPriorMonthBdt}
               existingDays={monthLedger.days}
-              colleagueOptions={colleagueOptions}
+              employeeOptions={employeeOptions}
               editingDay={editingToday ?? todayExisting}
               onClearEditing={() => setEditingToday(null)}
               onSaved={async () => {
@@ -280,7 +265,7 @@ export function StaffMoneySettlementPanel({
             viewerRole="staff"
             canEnterToday={canEditTodayNow}
             todayDhaka={todayDhaka}
-            showEmployeePayoutTags={false}
+            showEmployeePayoutTags
             onEditDay={(day) => {
               if (day.settlementDate === todayDhaka && canEditTodayNow) {
                 setEditingToday(day);
@@ -291,42 +276,86 @@ export function StaffMoneySettlementPanel({
         </div>
       )}
 
-      {/* TAB 2: MY PERSONAL CASH & SALARY LOG */}
-      {subTab === 'my_account' && (
+      {/* TAB 2: READ-ONLY SHOP EMPLOYEES (KORMOCARI) SALARY REGISTER */}
+      {subTab === 'employees' && (
         <GlassCard variant="default" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
-              {monthLedger.monthLabel} · Cash &amp; Salary Entries Credited to You
-            </h3>
-            <Badge variant="approved">
-              <CheckCircle2 className="mr-1 h-3 w-3" /> Auto-Synced
-            </Badge>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Wallet className="h-4 w-4 text-[#FFB347]" />
+              <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
+                Shop Employees (Kormocari) · {monthLedger.monthLabel}
+              </h3>
+            </div>
+            <Badge variant="neutral">Read-Only View</Badge>
           </div>
 
-          {!myAccount || myAccount.payouts.length === 0 ? (
+          {employeeAccounts.length === 0 ? (
             <p className="py-4 text-xs text-[#9B8A82]">
-              No advances, allowances, or salary payments recorded under your account for{' '}
-              {monthLedger.monthLabel}.
+              No shop employees added yet by Shop Owner.
             </p>
           ) : (
-            <div className="space-y-2">
-              {myAccount.payouts.map((p) => (
+            <div className="grid gap-3 md:grid-cols-2">
+              {employeeAccounts.map((emp) => (
                 <div
-                  key={p.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0A0706]/55 px-3.5 py-2.5 text-xs"
+                  key={emp.employeeId}
+                  className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-[#0A0706]/55 p-3.5"
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#FFF7F2]">{p.payout_date}</span>
-                      <Badge variant={p.payout_type === 'salary' ? 'approved' : 'waiting'}>
-                        {p.payout_type.replace(/_/g, ' ')}
-                      </Badge>
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-display text-sm font-bold text-[#FFF7F2]">
+                        {emp.employeeName}
+                      </p>
+                      <p className="text-[11px] text-[#9B8A82]">
+                        {emp.designation}
+                        {emp.phone ? ` · ${emp.phone}` : ''}
+                      </p>
                     </div>
-                    {p.notes && <p className="mt-0.5 text-[11px] text-[#9B8A82]">{p.notes}</p>}
+                    <Badge variant={emp.active ? 'approved' : 'neutral'}>
+                      {emp.active ? 'Active' : 'Archived'}
+                    </Badge>
                   </div>
-                  <span className="font-mono text-sm font-bold text-emerald-300">
-                    +{formatBdt(Number(p.amount_bdt))}
-                  </span>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                    <div className="rounded-lg bg-white/[0.03] p-2">
+                      <span className="block text-[9px] text-[#9B8A82] uppercase">Base</span>
+                      <span className="font-mono font-bold text-[#FFF7F2]">
+                        {formatBdt(emp.monthlyBaseSalaryBdt)}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-white/[0.03] p-2">
+                      <span className="block text-[9px] text-[#9B8A82] uppercase">Taken</span>
+                      <span className="font-mono font-bold text-amber-300">
+                        {formatBdt(emp.advancesAndAllowancesBdt)}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-white/[0.03] p-2">
+                      <span className="block text-[9px] text-[#9B8A82] uppercase">Salary Paid</span>
+                      <span className="font-mono font-bold text-emerald-300">
+                        {formatBdt(emp.salaryPaidBdt)}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-[#FF6A1A]/10 p-2">
+                      <span className="block text-[9px] text-[#FFB347] uppercase">Due</span>
+                      <span className="font-mono font-bold text-[#FFB347]">
+                        {formatBdt(emp.remainingSalaryDueBdt)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {emp.payouts.length > 0 && (
+                    <div className="space-y-1 border-t border-white/[0.06] pt-2 text-[11px]">
+                      {emp.payouts.map((p) => (
+                        <div key={p.id} className="flex items-center justify-between">
+                          <span className="font-mono text-[#9B8A82]">
+                            {p.payout_date} · {p.payout_type.replace(/_/g, ' ')}
+                          </span>
+                          <span className="font-mono font-semibold text-[#FFF7F2]">
+                            {formatBdt(Number(p.amount_bdt))}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

@@ -2,11 +2,15 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   buildMonthlyFoldersSummary,
   buildSettlementMonthLedger,
+  computeEmployeeAccountsForMonth,
   computeStaffAccountsForMonth,
   nonNegativeBdt,
   type ComputedSettlementMonth,
   type DailyMoneySettlementLike,
   type MonthlyFolderSummary,
+  type PartnerStaffAccessItem,
+  type ShopEmployeeAccountMonthlySummary,
+  type ShopEmployeeLike,
   type StaffAccountMonthlySummary,
   type StaffPayoutLike,
 } from '@/features/settlement';
@@ -31,6 +35,9 @@ export interface MoneySettlementWorkspacePayload {
   viewerCanEnterDailySettlement: boolean;
   monthlyFolders: MonthlyFolderSummary[];
   monthLedger: ComputedSettlementMonth;
+  employeeAccounts: ShopEmployeeAccountMonthlySummary[];
+  employeeOptions: Array<{ id: string; name: string; designation: string }>;
+  partnerStaffAccessList: PartnerStaffAccessItem[];
   staffAccounts: StaffAccountMonthlySummary[];
   colleagueOptions: Array<{ id: string; name: string }>;
   recentAuditLogs: SettlementAuditItem[];
@@ -52,22 +59,6 @@ export async function loadMoneySettlementWorkspace(
   const yearEnd = `${year}-12-31`;
   const monthStart = `${monthKey}-01`;
 
-  const payoutsQuery =
-    viewerRole === 'admin'
-      ? db
-          .from('money_staff_payouts')
-          .select('*')
-          .eq('month_key', monthKey)
-          .order('payout_date', { ascending: true })
-          .order('created_at', { ascending: true })
-      : db
-          .from('money_staff_payouts')
-          .select('*')
-          .eq('month_key', monthKey)
-          .eq('staff_id', viewerId)
-          .order('payout_date', { ascending: true })
-          .order('created_at', { ascending: true });
-
   const usersPromise =
     viewerRole === 'admin'
       ? db
@@ -79,16 +70,11 @@ export async function loadMoneySettlementWorkspace(
           .select('id, name, role, active, monthly_base_salary_bdt, can_enter_daily_settlement')
           .eq('id', viewerId);
 
-  const profilesPromise =
-    viewerRole === 'admin' || canEnterDailySettlement
-      ? db
-          .from('staff_public_profiles')
-          .select('id, name, role, active')
-          .eq('active', true)
-          .order('name')
-      : Promise.resolve({
-          data: [] as Array<{ id: string; name: string; role: string; active: boolean }>,
-        });
+  const profilesPromise = db
+    .from('staff_public_profiles')
+    .select('id, name, role, active')
+    .eq('active', true)
+    .order('name');
 
   const auditPromise =
     viewerRole === 'admin'
@@ -99,6 +85,7 @@ export async function loadMoneySettlementWorkspace(
             'daily_money_settlements',
             'money_staff_payouts',
             'settlement_permissions',
+            'shop_employees',
           ])
           .order('created_at', { ascending: false })
           .limit(50)
@@ -110,6 +97,7 @@ export async function loadMoneySettlementWorkspace(
     priorYearLastRes,
     priorMonthLastRes,
     payoutsRes,
+    employeesRes,
     usersRes,
     profilesRes,
     auditRes,
@@ -141,7 +129,17 @@ export async function loadMoneySettlementWorkspace(
       .order('settlement_date', { ascending: false })
       .limit(1)
       .maybeSingle(),
-    payoutsQuery,
+    db
+      .from('money_staff_payouts')
+      .select('*')
+      .eq('month_key', monthKey)
+      .order('payout_date', { ascending: true })
+      .order('created_at', { ascending: true }),
+    db
+      .from('shop_employees')
+      .select('*')
+      .order('active', { ascending: false })
+      .order('name', { ascending: true }),
     usersPromise,
     profilesPromise,
     auditPromise,
@@ -152,17 +150,27 @@ export async function loadMoneySettlementWorkspace(
     ? yearRows.filter((r) => r.month_key === monthKey)
     : ((selectedMonthExtraRes.data ?? []) as DailyMoneySettlementLike[]);
 
+  const employeesList = (employeesRes.data ?? []) as ShopEmployeeLike[];
   const usersList = usersRes.data ?? [];
   const profilesList = profilesRes.data ?? [];
-  const nameById = new Map<string, string>();
-  for (const p of profilesList) nameById.set(p.id, p.name);
-  for (const u of usersList) nameById.set(u.id, u.name);
+
+  const staffNameById = new Map<string, string>();
+  for (const p of profilesList) staffNameById.set(p.id, p.name);
+  for (const u of usersList) staffNameById.set(u.id, u.name);
+
+  const employeeNameById = new Map<string, string>();
+  for (const e of employeesList) employeeNameById.set(e.id, e.name);
 
   const rawPayouts = (payoutsRes.data ?? []) as StaffPayoutLike[];
-  const enrichedPayouts: StaffPayoutLike[] = rawPayouts.map((p) => ({
-    ...p,
-    staff_name: nameById.get(p.staff_id) ?? 'Staff Member',
-  }));
+  const enrichedPayouts: StaffPayoutLike[] = rawPayouts.map((p) => {
+    const empName = p.employee_id ? employeeNameById.get(p.employee_id) : undefined;
+    const staffName = p.staff_id ? staffNameById.get(p.staff_id) : undefined;
+    return {
+      ...p,
+      employee_name: empName,
+      staff_name: empName ?? staffName ?? 'Shop Employee',
+    };
+  });
 
   const priorYearCarryInBdt = priorYearLastRes.data
     ? nonNegativeBdt(priorYearLastRes.data.cash_in_bdt)
@@ -184,12 +192,30 @@ export async function loadMoneySettlementWorkspace(
     carryInFromPriorMonthBdt,
   });
 
+  const employeeAccounts = computeEmployeeAccountsForMonth({
+    employees: employeesList,
+    payoutsInMonth: enrichedPayouts,
+  });
+
+  const employeeOptions = employeesList
+    .filter((e) => e.active)
+    .map((e) => ({ id: e.id, name: e.name, designation: e.designation }));
+
+  const partnerStaffAccessList: PartnerStaffAccessItem[] = usersList
+    .filter((u) => u.role === 'staff')
+    .map((u) => ({
+      staffId: u.id,
+      staffName: u.name,
+      active: u.active,
+      canEnterDailySettlement: Boolean(u.can_enter_daily_settlement),
+    }));
+
   const staffAccounts = computeStaffAccountsForMonth({
     staff: usersList.map((u) => ({
       ...u,
       role: viewerRole === 'staff' ? 'staff' : u.role,
     })),
-    payoutsInMonth: enrichedPayouts,
+    payoutsInMonth: enrichedPayouts.filter((p) => !p.employee_id && Boolean(p.staff_id)),
   });
 
   const colleagueOptions =
@@ -204,7 +230,7 @@ export async function loadMoneySettlementWorkspace(
   const recentAuditLogs: SettlementAuditItem[] = (auditRes.data ?? []).map((row) => ({
     id: row.id,
     actor_id: row.actor_id,
-    actor_name: (row.actor_id ? nameById.get(row.actor_id) : null) ?? 'Shop Owner',
+    actor_name: (row.actor_id ? staffNameById.get(row.actor_id) : null) ?? 'Shop Owner',
     action: row.action,
     entity_type: row.entity_type,
     entity_id: row.entity_id,
@@ -223,6 +249,9 @@ export async function loadMoneySettlementWorkspace(
     viewerCanEnterDailySettlement: viewerRole === 'admin' || canEnterDailySettlement,
     monthlyFolders,
     monthLedger,
+    employeeAccounts,
+    employeeOptions,
+    partnerStaffAccessList,
     staffAccounts,
     colleagueOptions,
     recentAuditLogs,

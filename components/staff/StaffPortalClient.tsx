@@ -178,8 +178,12 @@ const REALTIME_UPDATES: Record<string, { title: string; description: string }> =
     description: 'Daily money settlement synchronized.',
   },
   money_staff_payouts: {
-    title: 'Salary / Cash Account Updated',
-    description: 'New cash or salary payout recorded.',
+    title: 'Employ Cash Ledger Updated',
+    description: 'Shop employee payment recorded.',
+  },
+  shop_employees: {
+    title: 'Shop Employees Updated',
+    description: 'Employee directory refreshed.',
   },
 };
 
@@ -338,6 +342,7 @@ export function StaffPortalClient({
       'ledger_entries',
       'daily_money_settlements',
       'money_staff_payouts',
+      'shop_employees',
     ],
     onChange: (table) => {
       const msg = REALTIME_UPDATES[table] ?? {
@@ -745,7 +750,7 @@ export function StaffPortalClient({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="font-display text-sm font-bold text-[#FFF7F2]">
-                        Shop Hishab &amp; My Cash Account
+                        Shop Hishab &amp; Business Audit
                       </p>
                       <Badge
                         variant={
@@ -760,13 +765,11 @@ export function StaffPortalClient({
                       </Badge>
                     </div>
                     <p className="mt-0.5 text-xs text-[#9B8A82]">
-                      {initialSettlementWorkspace.staffAccounts[0]
-                        ? `Month Taken: ${formatBdt(
-                            initialSettlementWorkspace.staffAccounts[0].totalReceivedBdt,
-                          )} · Due: ${formatBdt(
-                            initialSettlementWorkspace.staffAccounts[0].remainingSalaryDueBdt,
-                          )}`
-                        : `${initialSettlementWorkspace.monthLedger.monthLabel} daily sheet`}
+                      {`${initialSettlementWorkspace.monthLedger.monthLabel} · Sell ${formatBdt(
+                        initialSettlementWorkspace.monthLedger.totals.totalSellBdt,
+                      )} · Savings ${formatBdt(
+                        initialSettlementWorkspace.monthLedger.totals.totalSavingsBdt,
+                      )}`}
                     </p>
                   </div>
                 </div>

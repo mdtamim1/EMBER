@@ -45,6 +45,7 @@ function createSettlementMockDb() {
     ],
     daily_money_settlements: [],
     money_staff_payouts: [],
+    shop_employees: [],
     notifications: [],
     audit_log: [],
   };
@@ -348,6 +349,20 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
     );
     expect(seedYesterday.status).toBe(200);
 
+    // 1b. Admin creates separate salaried Shop Employee (Kormocari: Karim Mia, base 12000)
+    const createEmp = await postSettlement(
+      makePost({
+        action: 'create_shop_employee',
+        name: 'Karim Mia',
+        designation: 'Helper',
+        phone: '01711111111',
+        monthlyBaseSalaryBdt: 12000,
+      }),
+    );
+    expect(createEmp.status).toBe(200);
+    const { employee } = await createEmp.json();
+    const empId = String(employee.id);
+
     // 2. Non-delegated Staff A tries to enter today's settlement -> blocked 403 (View Mode Only)
     mockState.currentUserId = IDS.staffA;
     const blockedViewOnly = await postSettlement(
@@ -395,7 +410,7 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
     );
     expect(blockedPastEdit.status).toBe(403);
 
-    // 5. Delegated Staff A submits today's settlement + records 1000 BDT advance given to Staff A
+    // 5. Delegated Staff Partner A submits today's settlement + records 1000 BDT advance given to Shop Employee Karim Mia
     const staffSaveToday = await postSettlement(
       makePost({
         action: 'upsert_daily',
@@ -408,9 +423,9 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
         shopRentBdt: 0,
         employMiscBdt: 0,
         todaySavingsBdt: 2500,
-        notes: 'Admin on leave, entered by staff',
+        notes: 'Admin on leave, entered by duty partner',
         inlinePayout: {
-          staffId: IDS.staffA,
+          employeeId: empId,
           amountBdt: 1000,
           payoutType: 'advance',
           notes: 'Took 1000 from cash drawer',
@@ -419,7 +434,7 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
     );
     expect(staffSaveToday.status).toBe(200);
 
-    // 6. Admin adds Current Bill (1200) + Dokan Vara (10000) and pays remaining month-end salary (11000) to Staff A on todayDhaka
+    // 6. Admin adds Current Bill (1200) + Dokan Vara (10000) and pays remaining month-end salary (11000) to Karim Mia on todayDhaka
     mockState.currentUserId = IDS.admin;
     const billRes = await postSettlement(
       makePost({
@@ -436,7 +451,7 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
       makePost({
         action: 'record_staff_payout',
         payoutDate: todayDhaka,
-        staffId: IDS.staffA,
+        employeeId: empId,
         amountBdt: 11000,
         payoutType: 'salary',
         notes: 'Month-end salary close',
@@ -486,9 +501,12 @@ describe('Money Settlement & Business Audit E2E Workflow', () => {
     expect(todayComputed.utilityTotalBdt).toBe(11700);
     expect(todayComputed.employTotalBdt).toBe(12000);
     expect(todayComputed.todaySellBdt).toBe(34200);
-    expect(workspace.staffAccounts).toHaveLength(1);
-    expect(workspace.staffAccounts[0].totalReceivedBdt).toBe(12000);
-    expect(workspace.staffAccounts[0].remainingSalaryDueBdt).toBe(0);
+    expect(workspace.employeeAccounts).toHaveLength(1);
+    expect(workspace.employeeAccounts[0].employeeName).toBe('Karim Mia');
+    expect(workspace.employeeAccounts[0].advancesAndAllowancesBdt).toBe(1000);
+    expect(workspace.employeeAccounts[0].salaryPaidBdt).toBe(11000);
+    expect(workspace.employeeAccounts[0].totalReceivedBdt).toBe(12000);
+    expect(workspace.employeeAccounts[0].remainingSalaryDueBdt).toBe(0);
     expect(workspace.recentAuditLogs).toEqual([]); // Hidden from staff
   });
 });

@@ -36,7 +36,7 @@ export function DailySettlementFormCard({
   selectedMonthKey,
   carryInFromPriorMonthBdt,
   existingDays,
-  colleagueOptions,
+  employeeOptions,
   editingDay,
   onClearEditing,
   onSaved,
@@ -46,7 +46,7 @@ export function DailySettlementFormCard({
   selectedMonthKey: string;
   carryInFromPriorMonthBdt: number;
   existingDays: ComputedSettlementDay[];
-  colleagueOptions: Array<{ id: string; name: string }>;
+  employeeOptions: Array<{ id: string; name: string; designation: string }>;
   editingDay: ComputedSettlementDay | null;
   onClearEditing?: () => void;
   onSaved: () => Promise<void> | void;
@@ -89,8 +89,8 @@ export function DailySettlementFormCard({
   const [billNotes, setBillNotes] = useState(editingDay?.billNotes ?? '');
   const [markVerified, setMarkVerified] = useState(editingDay?.isAdminVerified ?? false);
 
-  // Optional inline cash given to an employee on this date
-  const [payoutStaffId, setPayoutStaffId] = useState('');
+  // Optional inline cash given to a shop employee (kormocari) on this date
+  const [payoutEmployeeId, setPayoutEmployeeId] = useState('');
   const [payoutAmount, setPayoutAmount] = useState('');
   const [payoutType, setPayoutType] = useState<PayoutType>('advance');
   const [payoutNote, setPayoutNote] = useState('');
@@ -147,7 +147,8 @@ export function DailySettlementFormCard({
   }, [carryInFromPriorMonthBdt, existingDays, isStaff, openingOverride, settlementDate]);
 
   const existingPayoutsTotal = matchedExisting?.employPayoutsBdt ?? 0;
-  const pendingInlinePayout = payoutStaffId && numVal(payoutAmount) > 0 ? numVal(payoutAmount) : 0;
+  const pendingInlinePayout =
+    payoutEmployeeId && numVal(payoutAmount) > 0 ? numVal(payoutAmount) : 0;
   const totalEmployPreview = existingPayoutsTotal + numVal(employMisc) + pendingInlinePayout;
 
   const liveCalc = calculateTodaySell({
@@ -175,7 +176,7 @@ export function DailySettlementFormCard({
 
     setSaving(true);
     try {
-      const hasInlinePayout = Boolean(payoutStaffId && numVal(payoutAmount) > 0);
+      const hasInlinePayout = Boolean(payoutEmployeeId && numVal(payoutAmount) > 0);
       const res = await fetch('/api/settlement', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -197,7 +198,7 @@ export function DailySettlementFormCard({
           markVerified: isStaff ? undefined : markVerified,
           inlinePayout: hasInlinePayout
             ? {
-                staffId: payoutStaffId,
+                employeeId: payoutEmployeeId,
                 amountBdt: numVal(payoutAmount),
                 payoutType,
                 notes: payoutNote.trim(),
@@ -214,7 +215,7 @@ export function DailySettlementFormCard({
         variant: 'success',
       });
 
-      setPayoutStaffId('');
+      setPayoutEmployeeId('');
       setPayoutAmount('');
       setPayoutNote('');
       onClearEditing?.();
@@ -395,10 +396,10 @@ export function DailySettlementFormCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-semibold text-[#FFF7F2]">
-                Employ Expense &amp; Cash Given to Employee
+                Employ Expense &amp; Cash Given to Kormocari (Shop Employees)
               </p>
               <p className="text-[11px] text-[#9B8A82]">
-                Picking a staff member below adds to their personal account AND adds into
+                Select a shop employee below to credit their salary/advance account AND add into
                 today&apos;s Employ column automatically.
               </p>
             </div>
@@ -413,24 +414,28 @@ export function DailySettlementFormCard({
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div>
               <label className="mb-1 block text-xs font-medium text-[#D7C7BF]">
-                Give Cash to Staff (Optional)
+                Give Cash to Employ (Optional)
               </label>
               <select
-                value={payoutStaffId}
-                onChange={(e) => setPayoutStaffId(e.target.value)}
+                value={payoutEmployeeId}
+                onChange={(e) => setPayoutEmployeeId(e.target.value)}
                 className="h-11 w-full rounded-xl border border-white/10 bg-[#0A0706]/80 px-3 text-xs text-[#FFF7F2] focus:border-[#FF6A1A]/60 focus:outline-none"
               >
-                <option value="">No specific employee payout</option>
-                {colleagueOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
+                <option value="">
+                  {employeeOptions.length === 0
+                    ? 'No shop employees added yet'
+                    : 'No specific employee payout'}
+                </option>
+                {employeeOptions.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name} ({emp.designation})
                   </option>
                 ))}
               </select>
             </div>
 
             <Input
-              label="Staff Cash Amount (৳)"
+              label="Employ Cash Amount (৳)"
               type="number"
               min="0"
               step="0.01"
@@ -439,7 +444,7 @@ export function DailySettlementFormCard({
               leftIcon={<UserPlus className="h-3.5 w-3.5 text-[#FFB347]" />}
               value={payoutAmount}
               onChange={(e) => setPayoutAmount(e.target.value)}
-              disabled={!payoutStaffId}
+              disabled={!payoutEmployeeId}
             />
 
             <div>
@@ -447,7 +452,7 @@ export function DailySettlementFormCard({
               <select
                 value={payoutType}
                 onChange={(e) => setPayoutType(e.target.value as PayoutType)}
-                disabled={!payoutStaffId}
+                disabled={!payoutEmployeeId}
                 className="h-11 w-full rounded-xl border border-white/10 bg-[#0A0706]/80 px-3 text-xs text-[#FFF7F2] focus:border-[#FF6A1A]/60 focus:outline-none disabled:opacity-50"
               >
                 <option value="advance">Advance</option>
@@ -463,7 +468,7 @@ export function DailySettlementFormCard({
               placeholder="e.g. Mid-month cash"
               value={payoutNote}
               onChange={(e) => setPayoutNote(e.target.value)}
-              disabled={!payoutStaffId}
+              disabled={!payoutEmployeeId}
             />
 
             <Input

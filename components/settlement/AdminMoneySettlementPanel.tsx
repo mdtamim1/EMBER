@@ -25,8 +25,9 @@ import {
   buildSettlementMonthCsv,
   formatBdt,
   type ComputedSettlementDay,
+  type PartnerStaffAccessItem,
   type PayoutType,
-  type StaffAccountMonthlySummary,
+  type ShopEmployeeAccountMonthlySummary,
   type StaffPayoutLike,
 } from '@/features/settlement';
 import { SHOP_TIMEZONE } from '@/lib/constants';
@@ -70,10 +71,24 @@ export function AdminMoneySettlementPanel({
   const [billNote, setBillNote] = useState('');
   const [savingBill, setSavingBill] = useState(false);
 
-  // Staff salary / payout modal & inline salary map
+  // Shop Employee (Kormocari) salary / add / edit / payout state
   const [salaryDrafts, setSalaryDrafts] = useState<Record<string, string>>({});
-  const [savingStaffId, setSavingStaffId] = useState<string | null>(null);
-  const [payoutModalStaff, setPayoutModalStaff] = useState<StaffAccountMonthlySummary | null>(null);
+  const [savingEmployeeId, setSavingEmployeeId] = useState<string | null>(null);
+  const [savingPartnerId, setSavingPartnerId] = useState<string | null>(null);
+
+  const [empModalOpen, setEmpModalOpen] = useState(false);
+  const [editingEmployee, setEditingEmployee] = useState<ShopEmployeeAccountMonthlySummary | null>(
+    null,
+  );
+  const [empName, setEmpName] = useState('');
+  const [empDesignation, setEmpDesignation] = useState('Shop Worker');
+  const [empPhone, setEmpPhone] = useState('');
+  const [empSalary, setEmpSalary] = useState('');
+  const [empActive, setEmpActive] = useState(true);
+  const [savingEmpForm, setSavingEmpForm] = useState(false);
+
+  const [payoutModalEmployee, setPayoutModalEmployee] =
+    useState<ShopEmployeeAccountMonthlySummary | null>(null);
   const [editingPayout, setEditingPayout] = useState<StaffPayoutLike | null>(null);
   const [modalPayoutDate, setModalPayoutDate] = useState(initialWorkspace.todayDhaka);
   const [modalPayoutAmount, setModalPayoutAmount] = useState('');
@@ -107,7 +122,7 @@ export function AdminMoneySettlementPanel({
 
   useEmberRealtime({
     channelName: `ember-admin-settlement-${workspace.selectedMonthKey}`,
-    tables: ['daily_money_settlements', 'money_staff_payouts'],
+    tables: ['daily_money_settlements', 'money_staff_payouts', 'shop_employees'],
     onChange: () => {
       void reloadWorkspace(workspace.selectedMonthKey, workspace.selectedYear);
     },
@@ -134,7 +149,15 @@ export function AdminMoneySettlementPanel({
     void reloadWorkspace(monthKey, nextYear);
   };
 
-  const { monthLedger, staffAccounts, colleagueOptions, recentAuditLogs, todayDhaka } = workspace;
+  const {
+    monthLedger,
+    employeeAccounts,
+    employeeOptions,
+    partnerStaffAccessList,
+    staffAccounts,
+    recentAuditLogs,
+    todayDhaka,
+  } = workspace;
 
   const billDays = useMemo(
     () =>
@@ -276,31 +299,129 @@ export function AdminMoneySettlementPanel({
     }
   };
 
-  const handleSaveStaffSalaryOrAccess = async (
-    staff: StaffAccountMonthlySummary,
-    updates: { monthlyBaseSalaryBdt?: number; canEnterDailySettlement?: boolean },
+  const openAddEmployeeModal = () => {
+    setEditingEmployee(null);
+    setEmpName('');
+    setEmpDesignation('Shop Worker');
+    setEmpPhone('');
+    setEmpSalary('');
+    setEmpActive(true);
+    setEmpModalOpen(true);
+  };
+
+  const openEditEmployeeModal = (emp: ShopEmployeeAccountMonthlySummary) => {
+    setEditingEmployee(emp);
+    setEmpName(emp.employeeName);
+    setEmpDesignation(emp.designation);
+    setEmpPhone(emp.phone);
+    setEmpSalary(emp.monthlyBaseSalaryBdt > 0 ? String(emp.monthlyBaseSalaryBdt) : '');
+    setEmpActive(emp.active);
+    setEmpModalOpen(true);
+  };
+
+  const handleSaveEmployeeModal = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingEmpForm(true);
+    try {
+      const res = await fetch('/api/settlement', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          editingEmployee
+            ? {
+                action: 'update_shop_employee',
+                employeeId: editingEmployee.employeeId,
+                name: empName.trim(),
+                phone: empPhone.trim(),
+                designation: empDesignation.trim() || 'Shop Worker',
+                monthlyBaseSalaryBdt: Number(empSalary) || 0,
+                active: empActive,
+              }
+            : {
+                action: 'create_shop_employee',
+                name: empName.trim(),
+                phone: empPhone.trim(),
+                designation: empDesignation.trim() || 'Shop Worker',
+                monthlyBaseSalaryBdt: Number(empSalary) || 0,
+              },
+        ),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'Could not save employee.');
+
+      pushToast({
+        title: editingEmployee ? 'Employee Updated' : 'Shop Employee Added',
+        description: `${empName.trim()} (${empDesignation.trim() || 'Shop Worker'}) ready in Employ Salary & Accounts.`,
+        variant: 'success',
+      });
+      setEmpModalOpen(false);
+      await reloadWorkspace();
+      onRefreshParent();
+    } catch (err) {
+      pushToast({
+        title: 'Save failed',
+        description: err instanceof Error ? err.message : 'Unable to save shop employee.',
+        variant: 'error',
+      });
+    } finally {
+      setSavingEmpForm(false);
+    }
+  };
+
+  const handleSaveEmployeeInlineSalary = async (
+    emp: ShopEmployeeAccountMonthlySummary,
+    monthlyBaseSalaryBdt: number,
   ) => {
-    setSavingStaffId(staff.staffId);
+    setSavingEmployeeId(emp.employeeId);
     try {
       const res = await fetch('/api/settlement', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'set_staff_salary_and_access',
-          staffId: staff.staffId,
-          ...updates,
+          action: 'update_shop_employee',
+          employeeId: emp.employeeId,
+          monthlyBaseSalaryBdt,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Could not update staff settings.');
+      if (!res.ok) throw new Error(data.error ?? 'Could not save employee base salary.');
       pushToast({
-        title: `${staff.staffName} Updated`,
-        description:
-          updates.canEnterDailySettlement !== undefined
-            ? updates.canEnterDailySettlement
-              ? 'Leave Mode enabled: Staff can enter today’s hishab only (past rows remain locked).'
-              : 'Returned to View-Only mode.'
-            : 'Monthly base salary saved.',
+        title: `${emp.employeeName} Salary Saved`,
+        description: `Monthly base salary set to ${formatBdt(monthlyBaseSalaryBdt)}.`,
+        variant: 'success',
+      });
+      await reloadWorkspace();
+    } catch (err) {
+      pushToast({
+        title: 'Update failed',
+        description: err instanceof Error ? err.message : 'Unable to update salary.',
+        variant: 'error',
+      });
+    } finally {
+      setSavingEmployeeId(null);
+    }
+  };
+
+  const handleTogglePartnerLeaveAccess = async (partner: PartnerStaffAccessItem) => {
+    setSavingPartnerId(partner.staffId);
+    try {
+      const nextValue = !partner.canEnterDailySettlement;
+      const res = await fetch('/api/settlement', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set_staff_salary_and_access',
+          staffId: partner.staffId,
+          canEnterDailySettlement: nextValue,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'Could not update partner access.');
+      pushToast({
+        title: `${partner.staffName} Access Updated`,
+        description: nextValue
+          ? 'Leave Mode enabled: Partner can enter today’s hishab only (past dates locked).'
+          : 'Returned Partner to View-Only mode.',
         variant: 'success',
       });
       await reloadWorkspace();
@@ -308,25 +429,25 @@ export function AdminMoneySettlementPanel({
     } catch (err) {
       pushToast({
         title: 'Update failed',
-        description: err instanceof Error ? err.message : 'Unable to update staff config.',
+        description: err instanceof Error ? err.message : 'Unable to update access.',
         variant: 'error',
       });
     } finally {
-      setSavingStaffId(null);
+      setSavingPartnerId(null);
     }
   };
 
-  const openPayoutModalFor = (staff: StaffAccountMonthlySummary, presetType: PayoutType) => {
+  const openPayoutModalFor = (emp: ShopEmployeeAccountMonthlySummary, presetType: PayoutType) => {
     setEditingPayout(null);
-    setPayoutModalStaff(staff);
+    setPayoutModalEmployee(emp);
     const defaultDate = todayDhaka.startsWith(`${workspace.selectedMonthKey}-`)
       ? todayDhaka
       : `${workspace.selectedMonthKey}-01`;
     setModalPayoutDate(defaultDate);
     setModalPayoutType(presetType);
     setModalPayoutAmount(
-      presetType === 'salary' && staff.remainingSalaryDueBdt > 0
-        ? String(staff.remainingSalaryDueBdt)
+      presetType === 'salary' && emp.remainingSalaryDueBdt > 0
+        ? String(emp.remainingSalaryDueBdt)
         : '',
     );
     setModalPayoutNote(
@@ -334,9 +455,9 @@ export function AdminMoneySettlementPanel({
     );
   };
 
-  const openEditPayoutModal = (staff: StaffAccountMonthlySummary, payout: StaffPayoutLike) => {
+  const openEditPayoutModal = (emp: ShopEmployeeAccountMonthlySummary, payout: StaffPayoutLike) => {
     setEditingPayout(payout);
-    setPayoutModalStaff(staff);
+    setPayoutModalEmployee(emp);
     setModalPayoutDate(payout.payout_date);
     setModalPayoutAmount(String(payout.amount_bdt));
     setModalPayoutType((payout.payout_type as PayoutType) || 'advance');
@@ -345,7 +466,7 @@ export function AdminMoneySettlementPanel({
 
   const handleSubmitModalPayout = async (e: FormEvent) => {
     e.preventDefault();
-    if (!payoutModalStaff) return;
+    if (!payoutModalEmployee) return;
     const amt = Number(modalPayoutAmount);
     if (!Number.isFinite(amt) || amt <= 0) {
       pushToast({ title: 'Enter a valid positive amount', variant: 'warning' });
@@ -370,7 +491,7 @@ export function AdminMoneySettlementPanel({
             : {
                 action: 'record_staff_payout',
                 payoutDate: modalPayoutDate,
-                staffId: payoutModalStaff.staffId,
+                employeeId: payoutModalEmployee.employeeId,
                 amountBdt: amt,
                 payoutType: modalPayoutType,
                 notes: modalPayoutNote.trim(),
@@ -378,14 +499,14 @@ export function AdminMoneySettlementPanel({
         ),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Could not save staff payout.');
+      if (!res.ok) throw new Error(data.error ?? 'Could not save employee payout.');
 
       pushToast({
         title: editingPayout ? 'Payout Updated' : 'Payment Recorded & Added to Hishab',
-        description: `${formatBdt(amt)} recorded for ${payoutModalStaff.staffName} on ${modalPayoutDate}.`,
+        description: `${formatBdt(amt)} recorded for ${payoutModalEmployee.employeeName} on ${modalPayoutDate}.`,
         variant: 'success',
       });
-      setPayoutModalStaff(null);
+      setPayoutModalEmployee(null);
       setEditingPayout(null);
       await reloadWorkspace();
       onRefreshParent();
@@ -450,7 +571,7 @@ export function AdminMoneySettlementPanel({
   };
 
   const handleExportPdf = () => {
-    downloadSettlementMonthPdf({ ledger: monthLedger, staffAccounts });
+    downloadSettlementMonthPdf({ ledger: monthLedger, employeeAccounts, staffAccounts });
     pushToast({
       title: 'Audit PDF Downloaded',
       description: `Saved ember-money-audit-${monthLedger.monthKey}.pdf`,
@@ -555,7 +676,7 @@ export function AdminMoneySettlementPanel({
           <p className="font-mono text-lg font-bold text-amber-200">
             {formatBdt(totals.totalEmployBdt)}
           </p>
-          <span className="text-[10px] text-[#9B8A82]">Staff payouts</span>
+          <span className="text-[10px] text-[#9B8A82]">Kormocari payouts</span>
         </GlassCard>
         <GlassCard variant="default" className="space-y-1">
           <span className="text-[10px] font-semibold text-[#9B8A82] uppercase">Today Savings</span>
@@ -572,7 +693,7 @@ export function AdminMoneySettlementPanel({
           [
             { key: 'sheet', label: 'Daily Hishab Sheet', icon: Banknote },
             { key: 'bills', label: 'Utility & Shop Bills', icon: Receipt },
-            { key: 'staff', label: 'Staff Salary & Leave Access', icon: Users },
+            { key: 'staff', label: 'Employ Salary & Partners', icon: Users },
             { key: 'audit', label: 'Business Audit & Trail', icon: BarChart3 },
           ] as const
         ).map((tab) => {
@@ -625,7 +746,7 @@ export function AdminMoneySettlementPanel({
               selectedMonthKey={workspace.selectedMonthKey}
               carryInFromPriorMonthBdt={monthLedger.carryInFromPriorMonthBdt}
               existingDays={monthLedger.days}
-              colleagueOptions={colleagueOptions}
+              employeeOptions={employeeOptions}
               editingDay={editingDay}
               onClearEditing={() => setEditingDay(null)}
               onSaved={async () => {
@@ -822,196 +943,269 @@ export function AdminMoneySettlementPanel({
         </div>
       )}
 
-      {/* TAB 3: STAFF SALARY ACCOUNTS & LEAVE MODE ACCESS */}
+      {/* TAB 3: SHOP EMPLOYEES (KORMOCARI) & DUTY PARTNERS LEAVE MODE ACCESS */}
       {subTab === 'staff' && (
-        <div className="space-y-4">
-          {staffAccounts.length === 0 ? (
-            <GlassCard variant="default" className="p-6 text-center text-xs text-[#9B8A82]">
-              No active staff members registered yet. Once staff sign up, their monthly salary
-              balances, advances, and daily entry access controls appear here.
+        <div className="space-y-6">
+          {/* SECTION A: Shop Employees (Kormocari) */}
+          <div className="space-y-4">
+            <GlassCard
+              variant="ember"
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <div>
+                <h3 className="font-display text-base font-bold text-[#FFF7F2]">
+                  Shop Employees (দোকানের কর্মচারী / Kormocari)
+                </h3>
+                <p className="mt-0.5 text-xs text-[#D7C7BF]">
+                  Salaried workers inside the shop (separate from Duty Partners). Track daily
+                  advances and pay month-end salaries straight into Daily Hishab.
+                </p>
+              </div>
+              <GlowButton
+                variant="primary"
+                size="sm"
+                leftIcon={<Plus className="h-3.5 w-3.5" />}
+                onClick={openAddEmployeeModal}
+              >
+                Add Shop Employee
+              </GlowButton>
             </GlassCard>
-          ) : (
-            <div className="grid gap-4 lg:grid-cols-2">
-              {staffAccounts.map((staff) => {
-                const draftSalary =
-                  salaryDrafts[staff.staffId] ?? String(staff.monthlyBaseSalaryBdt || '');
-                const isBusy = savingStaffId === staff.staffId;
 
-                return (
-                  <GlassCard key={staff.staffId} variant="default" className="space-y-3.5">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
+            {employeeAccounts.length === 0 ? (
+              <GlassCard variant="default" className="p-6 text-center text-xs text-[#9B8A82]">
+                No shop employees added yet. Click <strong>Add Shop Employee</strong> above to add
+                your shop kormocari with their monthly salary.
+              </GlassCard>
+            ) : (
+              <div className="grid gap-4 lg:grid-cols-2">
+                {employeeAccounts.map((emp) => {
+                  const draftSalary =
+                    salaryDrafts[emp.employeeId] ?? String(emp.monthlyBaseSalaryBdt || '');
+                  const isBusy = savingEmployeeId === emp.employeeId;
+
+                  return (
+                    <GlassCard key={emp.employeeId} variant="default" className="space-y-3.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="font-display text-base font-bold text-[#FFF7F2]">
+                              {emp.employeeName}
+                            </h4>
+                            <Badge variant="ember">{emp.designation}</Badge>
+                            {!emp.active && <Badge variant="rejected">Archived</Badge>}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[#9B8A82]">
+                            {emp.phone ? `${emp.phone} · ` : ''}
+                            {monthLedger.monthLabel} Salary Ledger
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openEditEmployeeModal(emp)}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-xs text-[#D7C7BF] hover:border-[#FF6A1A]/50 hover:text-[#FFF7F2]"
+                        >
+                          <Pencil className="h-3 w-3 text-[#FFB347]" /> Edit Info
+                        </button>
+                      </div>
+
+                      {/* Base Salary & Account Totals */}
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
+                          <span className="block text-[9px] text-[#9B8A82] uppercase">
+                            Base Salary
+                          </span>
+                          <span className="font-mono text-sm font-bold text-[#FFF7F2]">
+                            {formatBdt(emp.monthlyBaseSalaryBdt)}
+                          </span>
+                        </div>
+                        <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
+                          <span className="block text-[9px] text-[#9B8A82] uppercase">
+                            Taken Mid-Month
+                          </span>
+                          <span className="font-mono text-sm font-bold text-amber-300">
+                            {formatBdt(emp.advancesAndAllowancesBdt)}
+                          </span>
+                        </div>
+                        <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
+                          <span className="block text-[9px] text-[#9B8A82] uppercase">
+                            Salary Paid
+                          </span>
+                          <span className="font-mono text-sm font-bold text-emerald-300">
+                            {formatBdt(emp.salaryPaidBdt)}
+                          </span>
+                        </div>
+                        <div className="rounded-xl border border-[#FF6A1A]/25 bg-[#FF6A1A]/10 p-2.5">
+                          <span className="block text-[9px] text-[#FFB347] uppercase">
+                            Remaining Due
+                          </span>
+                          <span className="font-mono text-sm font-bold text-[#FFB347]">
+                            {formatBdt(emp.remainingSalaryDueBdt)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Inline Base Salary Update + Action Buttons */}
+                      <div className="flex flex-wrap items-end gap-2 border-t border-white/[0.06] pt-3">
+                        <div className="min-w-[140px] flex-1">
+                          <Input
+                            label="Monthly Base Salary (৳)"
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder="e.g. 10000"
+                            value={draftSalary}
+                            onChange={(e) =>
+                              setSalaryDrafts((prev) => ({
+                                ...prev,
+                                [emp.employeeId]: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+                        <GlowButton
+                          variant="secondary"
+                          size="sm"
+                          loading={isBusy}
+                          onClick={() =>
+                            void handleSaveEmployeeInlineSalary(emp, Number(draftSalary) || 0)
+                          }
+                        >
+                          Save Salary
+                        </GlowButton>
+                        <GlowButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openPayoutModalFor(emp, 'advance')}
+                        >
+                          + Advance Cash
+                        </GlowButton>
+                        <GlowButton
+                          variant="primary"
+                          size="sm"
+                          onClick={() => openPayoutModalFor(emp, 'salary')}
+                        >
+                          Pay Month-End Salary
+                        </GlowButton>
+                      </div>
+
+                      {/* Itemized Payout History for this Employee */}
+                      {emp.payouts.length > 0 && (
+                        <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
+                          <p className="text-[10px] font-semibold tracking-wider text-[#9B8A82] uppercase">
+                            {monthLedger.monthLabel} Cash &amp; Salary Ledger ({emp.payouts.length})
+                          </p>
+                          {emp.payouts.map((p) => (
+                            <div
+                              key={p.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0A0706]/55 px-2.5 py-1.5 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-mono text-[#D7C7BF]">{p.payout_date}</span>
+                                <span className="mx-1.5 text-[#6F5F58]">·</span>
+                                <Badge
+                                  variant={p.payout_type === 'salary' ? 'approved' : 'waiting'}
+                                >
+                                  {p.payout_type.replace(/_/g, ' ')}
+                                </Badge>
+                                {p.notes && (
+                                  <span className="ml-2 text-[11px] text-[#9B8A82]">{p.notes}</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 font-mono">
+                                <span className="font-bold text-[#FFF7F2]">
+                                  {formatBdt(Number(p.amount_bdt))}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPayoutModal(emp, p)}
+                                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-white/10 text-[#D7C7BF] hover:text-[#FFF7F2]"
+                                  title="Edit payout"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeletePayout(p.id)}
+                                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-white/10 text-rose-300 hover:bg-rose-500/15"
+                                  title="Delete payout"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </GlassCard>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* SECTION B: Duty Staff / Share Partners — Admin Leave Mode Permission */}
+          <GlassCard variant="default" className="space-y-3">
+            <div>
+              <h3 className="font-display text-sm font-bold text-[#FFF7F2]">
+                Duty Staff / Business Partners — Leave Mode Access
+              </h3>
+              <p className="mt-0.5 text-xs text-[#9B8A82]">
+                These are your app-registered Duty Partners who share the business. By default their
+                app Hishab is View-Only; unlock Leave Mode to let a Partner enter today&apos;s
+                regular hishab when you are away (past days remain permanently locked).
+              </p>
+            </div>
+
+            {partnerStaffAccessList.length === 0 ? (
+              <p className="text-xs text-[#9B8A82]">No Duty Partners registered in the app yet.</p>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {partnerStaffAccessList.map((partner) => {
+                  const busy = savingPartnerId === partner.staffId;
+                  return (
+                    <div
+                      key={partner.staffId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0A0706]/55 p-3.5"
+                    >
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="font-display text-base font-bold text-[#FFF7F2]">
-                            {staff.staffName}
-                          </h4>
-                          {!staff.active && <Badge variant="rejected">Inactive</Badge>}
-                          <Badge variant={staff.canEnterDailySettlement ? 'approved' : 'neutral'}>
-                            {staff.canEnterDailySettlement
+                          <span className="font-display text-sm font-bold text-[#FFF7F2]">
+                            {partner.staffName}
+                          </span>
+                          <Badge variant={partner.canEnterDailySettlement ? 'approved' : 'neutral'}>
+                            {partner.canEnterDailySettlement
                               ? 'Leave Mode: Can Enter Today'
                               : 'View-Only Mode'}
                           </Badge>
                         </div>
                         <p className="mt-0.5 text-[11px] text-[#9B8A82]">
-                          {monthLedger.monthLabel} Financial Account
+                          Duty Shift Partner · App Account
                         </p>
                       </div>
 
                       <button
                         type="button"
-                        disabled={isBusy}
-                        onClick={() =>
-                          void handleSaveStaffSalaryOrAccess(staff, {
-                            canEnterDailySettlement: !staff.canEnterDailySettlement,
-                          })
-                        }
+                        disabled={busy}
+                        onClick={() => void handleTogglePartnerLeaveAccess(partner)}
                         className={cn(
                           'inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-40',
-                          staff.canEnterDailySettlement
+                          partner.canEnterDailySettlement
                             ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                             : 'border-white/10 bg-white/[0.04] text-[#D7C7BF] hover:border-[#FF6A1A]/50',
                         )}
                       >
                         <KeyRound className="h-3.5 w-3.5" />
-                        {staff.canEnterDailySettlement
+                        {partner.canEnterDailySettlement
                           ? 'Revoke Today Access'
                           : 'Grant Today Entry Access'}
                       </button>
                     </div>
-
-                    {/* Base Salary & Account Totals */}
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
-                        <span className="block text-[9px] text-[#9B8A82] uppercase">
-                          Base Salary
-                        </span>
-                        <span className="font-mono text-sm font-bold text-[#FFF7F2]">
-                          {formatBdt(staff.monthlyBaseSalaryBdt)}
-                        </span>
-                      </div>
-                      <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
-                        <span className="block text-[9px] text-[#9B8A82] uppercase">
-                          Taken Mid-Month
-                        </span>
-                        <span className="font-mono text-sm font-bold text-amber-300">
-                          {formatBdt(staff.advancesAndAllowancesBdt)}
-                        </span>
-                      </div>
-                      <div className="rounded-xl border border-white/[0.06] bg-[#0A0706]/55 p-2.5">
-                        <span className="block text-[9px] text-[#9B8A82] uppercase">
-                          Salary Paid
-                        </span>
-                        <span className="font-mono text-sm font-bold text-emerald-300">
-                          {formatBdt(staff.salaryPaidBdt)}
-                        </span>
-                      </div>
-                      <div className="rounded-xl border border-[#FF6A1A]/25 bg-[#FF6A1A]/10 p-2.5">
-                        <span className="block text-[9px] text-[#FFB347] uppercase">
-                          Remaining Due
-                        </span>
-                        <span className="font-mono text-sm font-bold text-[#FFB347]">
-                          {formatBdt(staff.remainingSalaryDueBdt)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Inline Base Salary Update + Action Buttons */}
-                    <div className="flex flex-wrap items-end gap-2 border-t border-white/[0.06] pt-3">
-                      <div className="min-w-[140px] flex-1">
-                        <Input
-                          label="Monthly Base Salary (৳)"
-                          type="number"
-                          min="0"
-                          step="1"
-                          placeholder="e.g. 12000"
-                          value={draftSalary}
-                          onChange={(e) =>
-                            setSalaryDrafts((prev) => ({
-                              ...prev,
-                              [staff.staffId]: e.target.value,
-                            }))
-                          }
-                        />
-                      </div>
-                      <GlowButton
-                        variant="secondary"
-                        size="sm"
-                        loading={isBusy}
-                        onClick={() =>
-                          void handleSaveStaffSalaryOrAccess(staff, {
-                            monthlyBaseSalaryBdt: Number(draftSalary) || 0,
-                          })
-                        }
-                      >
-                        Save Salary
-                      </GlowButton>
-                      <GlowButton
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => openPayoutModalFor(staff, 'advance')}
-                      >
-                        + Advance Cash
-                      </GlowButton>
-                      <GlowButton
-                        variant="primary"
-                        size="sm"
-                        onClick={() => openPayoutModalFor(staff, 'salary')}
-                      >
-                        Pay Month-End Salary
-                      </GlowButton>
-                    </div>
-
-                    {/* Itemized Payout History for this Staff */}
-                    {staff.payouts.length > 0 && (
-                      <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
-                        <p className="text-[10px] font-semibold tracking-wider text-[#9B8A82] uppercase">
-                          {monthLedger.monthLabel} Cash &amp; Salary Ledger ({staff.payouts.length})
-                        </p>
-                        {staff.payouts.map((p) => (
-                          <div
-                            key={p.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0A0706]/55 px-2.5 py-1.5 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <span className="font-mono text-[#D7C7BF]">{p.payout_date}</span>
-                              <span className="mx-1.5 text-[#6F5F58]">·</span>
-                              <Badge variant={p.payout_type === 'salary' ? 'approved' : 'waiting'}>
-                                {p.payout_type.replace(/_/g, ' ')}
-                              </Badge>
-                              {p.notes && (
-                                <span className="ml-2 text-[11px] text-[#9B8A82]">{p.notes}</span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5 font-mono">
-                              <span className="font-bold text-[#FFF7F2]">
-                                {formatBdt(Number(p.amount_bdt))}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => openEditPayoutModal(staff, p)}
-                                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-white/10 text-[#D7C7BF] hover:text-[#FFF7F2]"
-                                title="Edit payout"
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeletePayout(p.id)}
-                                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-white/10 text-rose-300 hover:bg-rose-500/15"
-                                title="Delete payout"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </GlassCard>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
+          </GlassCard>
         </div>
       )}
 
@@ -1066,19 +1260,84 @@ export function AdminMoneySettlementPanel({
         </div>
       )}
 
-      {/* Pay / Edit Staff Cash or Month-End Salary Modal */}
+      {/* Add / Edit Shop Employee (Kormocari) Modal */}
       <Modal
-        open={Boolean(payoutModalStaff)}
+        open={empModalOpen}
+        onClose={() => setEmpModalOpen(false)}
+        title={
+          editingEmployee
+            ? `Edit Employee · ${editingEmployee.employeeName}`
+            : 'Add Shop Employee (Kormocari)'
+        }
+        subtitle="Salaried worker inside the shop (separate from Duty Share Partners)."
+      >
+        <form onSubmit={handleSaveEmployeeModal} className="space-y-3.5">
+          <Input
+            label="Employee Name"
+            placeholder="e.g. Karim Mia"
+            value={empName}
+            onChange={(e) => setEmpName(e.target.value)}
+            required
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label="Role / Designation"
+              placeholder="e.g. Helper / Cook / Delivery"
+              value={empDesignation}
+              onChange={(e) => setEmpDesignation(e.target.value)}
+              required
+            />
+            <Input
+              label="Phone (Optional)"
+              placeholder="01XXXXXXXXX"
+              value={empPhone}
+              onChange={(e) => setEmpPhone(e.target.value)}
+            />
+          </div>
+          <Input
+            label="Monthly Base Salary (BDT ৳)"
+            type="number"
+            min="0"
+            step="1"
+            placeholder="e.g. 10000"
+            value={empSalary}
+            onChange={(e) => setEmpSalary(e.target.value)}
+          />
+          {editingEmployee && (
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#D7C7BF]">
+              <input
+                type="checkbox"
+                checked={empActive}
+                onChange={(e) => setEmpActive(e.target.checked)}
+                className="h-4 w-4 accent-[#FF6A1A]"
+              />
+              <span>Active Shop Employee</span>
+            </label>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <GlowButton type="button" variant="secondary" onClick={() => setEmpModalOpen(false)}>
+              Cancel
+            </GlowButton>
+            <GlowButton type="submit" variant="primary" loading={savingEmpForm}>
+              {editingEmployee ? 'Save Changes' : 'Add Employee'}
+            </GlowButton>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Pay / Edit Shop Employee Cash or Month-End Salary Modal */}
+      <Modal
+        open={Boolean(payoutModalEmployee)}
         onClose={() => {
-          setPayoutModalStaff(null);
+          setPayoutModalEmployee(null);
           setEditingPayout(null);
         }}
         title={
           editingPayout
-            ? `Edit Payout · ${payoutModalStaff?.staffName ?? ''}`
-            : `Pay Cash / Salary · ${payoutModalStaff?.staffName ?? ''}`
+            ? `Edit Payout · ${payoutModalEmployee?.employeeName ?? ''}`
+            : `Pay Cash / Salary · ${payoutModalEmployee?.employeeName ?? ''}`
         }
-        subtitle="Automatically credits this employee's account AND adds into that date's Employ column."
+        subtitle="Automatically credits this employee's ledger AND adds into that date's Employ column."
       >
         <form onSubmit={handleSubmitModalPayout} className="space-y-3.5">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -1132,7 +1391,7 @@ export function AdminMoneySettlementPanel({
               type="button"
               variant="secondary"
               onClick={() => {
-                setPayoutModalStaff(null);
+                setPayoutModalEmployee(null);
                 setEditingPayout(null);
               }}
             >

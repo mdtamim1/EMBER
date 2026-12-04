@@ -34,13 +34,46 @@ export interface StaffPayoutLike {
   settlement_id: string | null;
   payout_date: string;
   month_key: string;
-  staff_id: string;
+  staff_id: string | null;
+  employee_id?: string | null;
   staff_name?: string;
+  employee_name?: string;
   amount_bdt: number | string;
   payout_type: string;
   notes: string;
   created_by: string | null;
   created_at: string;
+}
+
+export interface ShopEmployeeLike {
+  id: string;
+  name: string;
+  phone: string;
+  designation: string;
+  monthly_base_salary_bdt: number | string;
+  active: boolean;
+}
+
+export interface ShopEmployeeAccountMonthlySummary {
+  employeeId: string;
+  employeeName: string;
+  phone: string;
+  designation: string;
+  active: boolean;
+  monthlyBaseSalaryBdt: number;
+  advancesAndAllowancesBdt: number;
+  salaryPaidBdt: number;
+  totalReceivedBdt: number;
+  remainingSalaryDueBdt: number;
+  overpaidBdt: number;
+  payouts: StaffPayoutLike[];
+}
+
+export interface PartnerStaffAccessItem {
+  staffId: string;
+  staffName: string;
+  active: boolean;
+  canEnterDailySettlement: boolean;
 }
 
 export interface ComputedSettlementDay {
@@ -430,6 +463,64 @@ export function buildMonthlyFoldersSummary(params: {
   return folders;
 }
 
+function summarizeRecipientPayouts(baseSalaryRaw: number | string, rawList: StaffPayoutLike[]) {
+  const list = [...rawList].sort((a, b) =>
+    a.payout_date === b.payout_date
+      ? a.created_at.localeCompare(b.created_at)
+      : a.payout_date.localeCompare(b.payout_date),
+  );
+  let advancesAndAllowances = 0;
+  let salaryPaid = 0;
+  for (const p of list) {
+    const amt = nonNegativeBdt(p.amount_bdt);
+    if (p.payout_type === 'salary') {
+      salaryPaid += amt;
+    } else {
+      advancesAndAllowances += amt;
+    }
+  }
+
+  const baseSalary = nonNegativeBdt(baseSalaryRaw);
+  const totalReceived = roundBdt(advancesAndAllowances + salaryPaid);
+  const remainingSalaryDue = baseSalary > 0 ? Math.max(0, roundBdt(baseSalary - totalReceived)) : 0;
+  const overpaid =
+    baseSalary > 0 && totalReceived > baseSalary ? roundBdt(totalReceived - baseSalary) : 0;
+
+  return {
+    monthlyBaseSalaryBdt: baseSalary,
+    advancesAndAllowancesBdt: roundBdt(advancesAndAllowances),
+    salaryPaidBdt: roundBdt(salaryPaid),
+    totalReceivedBdt: totalReceived,
+    remainingSalaryDueBdt: remainingSalaryDue,
+    overpaidBdt: overpaid,
+    payouts: list,
+  };
+}
+
+export function computeEmployeeAccountsForMonth(params: {
+  employees: ShopEmployeeLike[];
+  payoutsInMonth: StaffPayoutLike[];
+}): ShopEmployeeAccountMonthlySummary[] {
+  const payoutsByEmployee = new Map<string, StaffPayoutLike[]>();
+  for (const payout of params.payoutsInMonth) {
+    if (!payout.employee_id) continue;
+    const list = payoutsByEmployee.get(payout.employee_id) ?? [];
+    list.push(payout);
+    payoutsByEmployee.set(payout.employee_id, list);
+  }
+
+  return params.employees
+    .filter((e) => e.active || (payoutsByEmployee.get(e.id)?.length ?? 0) > 0)
+    .map((e) => ({
+      employeeId: e.id,
+      employeeName: e.name,
+      phone: e.phone,
+      designation: e.designation,
+      active: e.active,
+      ...summarizeRecipientPayouts(e.monthly_base_salary_bdt, payoutsByEmployee.get(e.id) ?? []),
+    }));
+}
+
 export function computeStaffAccountsForMonth(params: {
   staff: Array<{
     id: string;
@@ -443,6 +534,7 @@ export function computeStaffAccountsForMonth(params: {
 }): StaffAccountMonthlySummary[] {
   const payoutsByStaff = new Map<string, StaffPayoutLike[]>();
   for (const payout of params.payoutsInMonth) {
+    if (!payout.staff_id) continue;
     const list = payoutsByStaff.get(payout.staff_id) ?? [];
     list.push(payout);
     payoutsByStaff.set(payout.staff_id, list);
@@ -450,44 +542,13 @@ export function computeStaffAccountsForMonth(params: {
 
   return params.staff
     .filter((u) => u.role === 'staff' || (payoutsByStaff.get(u.id)?.length ?? 0) > 0)
-    .map((u) => {
-      const list = (payoutsByStaff.get(u.id) ?? []).sort((a, b) =>
-        a.payout_date === b.payout_date
-          ? a.created_at.localeCompare(b.created_at)
-          : a.payout_date.localeCompare(b.payout_date),
-      );
-      let advancesAndAllowances = 0;
-      let salaryPaid = 0;
-      for (const p of list) {
-        const amt = nonNegativeBdt(p.amount_bdt);
-        if (p.payout_type === 'salary') {
-          salaryPaid += amt;
-        } else {
-          advancesAndAllowances += amt;
-        }
-      }
-
-      const baseSalary = nonNegativeBdt(u.monthly_base_salary_bdt);
-      const totalReceived = roundBdt(advancesAndAllowances + salaryPaid);
-      const remainingSalaryDue =
-        baseSalary > 0 ? Math.max(0, roundBdt(baseSalary - totalReceived)) : 0;
-      const overpaid =
-        baseSalary > 0 && totalReceived > baseSalary ? roundBdt(totalReceived - baseSalary) : 0;
-
-      return {
-        staffId: u.id,
-        staffName: u.name,
-        active: u.active,
-        monthlyBaseSalaryBdt: baseSalary,
-        advancesAndAllowancesBdt: roundBdt(advancesAndAllowances),
-        salaryPaidBdt: roundBdt(salaryPaid),
-        totalReceivedBdt: totalReceived,
-        remainingSalaryDueBdt: remainingSalaryDue,
-        overpaidBdt: overpaid,
-        canEnterDailySettlement: Boolean(u.can_enter_daily_settlement),
-        payouts: list,
-      };
-    });
+    .map((u) => ({
+      staffId: u.id,
+      staffName: u.name,
+      active: u.active,
+      canEnterDailySettlement: Boolean(u.can_enter_daily_settlement),
+      ...summarizeRecipientPayouts(u.monthly_base_salary_bdt, payoutsByStaff.get(u.id) ?? []),
+    }));
 }
 
 function escapeCsvCell(value: string | number): string {

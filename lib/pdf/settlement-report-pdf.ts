@@ -1,5 +1,9 @@
 import { jsPDF } from 'jspdf';
-import type { ComputedSettlementMonth, StaffAccountMonthlySummary } from '@/features/settlement';
+import type {
+  ComputedSettlementMonth,
+  ShopEmployeeAccountMonthlySummary,
+  StaffAccountMonthlySummary,
+} from '@/features/settlement';
 
 function pdfMoney(value: number): string {
   const abs = Math.abs(Math.round(value * 100) / 100);
@@ -11,10 +15,11 @@ function pdfMoney(value: number): string {
 
 export function downloadSettlementMonthPdf(params: {
   ledger: ComputedSettlementMonth;
-  staffAccounts: StaffAccountMonthlySummary[];
+  employeeAccounts: ShopEmployeeAccountMonthlySummary[];
+  staffAccounts?: StaffAccountMonthlySummary[];
   shopName?: string;
 }) {
-  const { ledger, staffAccounts, shopName = 'Oida Oiday' } = params;
+  const { ledger, employeeAccounts, staffAccounts = [], shopName = 'Oida Oiday' } = params;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
 
   doc.setFillColor(18, 12, 10);
@@ -103,7 +108,26 @@ export function downloadSettlementMonthPdf(params: {
     y += 14;
   }
 
-  if (staffAccounts.length > 0) {
+  const salaryRows = [
+    ...employeeAccounts.map((e) => ({
+      label: `${e.employeeName} (${e.designation})`,
+      base: e.monthlyBaseSalaryBdt,
+      adv: e.advancesAndAllowancesBdt,
+      sal: e.salaryPaidBdt,
+      due: e.remainingSalaryDueBdt,
+    })),
+    ...staffAccounts
+      .filter((s) => s.totalReceivedBdt > 0)
+      .map((s) => ({
+        label: s.staffName,
+        base: s.monthlyBaseSalaryBdt,
+        adv: s.advancesAndAllowancesBdt,
+        sal: s.salaryPaidBdt,
+        due: s.remainingSalaryDueBdt,
+      })),
+  ];
+
+  if (salaryRows.length > 0) {
     if (y > 680) {
       doc.addPage();
       y = 48;
@@ -112,17 +136,17 @@ export function downloadSettlementMonthPdf(params: {
     }
     doc.setFontSize(12);
     doc.setTextColor(25, 25, 25);
-    doc.text('Staff Salary & Payout Audit', 36, y);
+    doc.text('Shop Employee (Kormocari) Salary & Payout Audit', 36, y);
     y += 16;
 
     doc.setFontSize(8.5);
-    for (const s of staffAccounts) {
+    for (const s of salaryRows) {
       if (y > 770) {
         doc.addPage();
         y = 48;
       }
       doc.text(
-        `${s.staffName}: Base ${pdfMoney(s.monthlyBaseSalaryBdt)} | Advances ${pdfMoney(s.advancesAndAllowancesBdt)} | Salary ${pdfMoney(s.salaryPaidBdt)} | Due ${pdfMoney(s.remainingSalaryDueBdt)}`,
+        `${s.label}: Base ${pdfMoney(s.base)} | Advances ${pdfMoney(s.adv)} | Salary ${pdfMoney(s.sal)} | Due ${pdfMoney(s.due)}`,
         36,
         y,
       );

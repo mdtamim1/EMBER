@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { nonNegativeBdt, roundBdt } from '@/features/settlement';
@@ -5,6 +6,7 @@ import { getAdminOrSessionClient } from '@/server/attendance-service';
 import { requireApiAuth } from '@/server/auth';
 import { loadMoneySettlementWorkspace } from '@/server/settlement';
 import { toDhakaDateKey } from '@/server/time';
+import type { Database, UserRole } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,12 +17,17 @@ const nonNegMoney = z.number().finite().min(0).max(100_000_000);
 const posMoney = z.number().finite().positive().max(100_000_000);
 const payoutTypeSchema = z.enum(['advance', 'salary', 'daily_allowance', 'bonus', 'other']);
 
-const inlinePayoutSchema = z.object({
-  staffId: z.string().uuid(),
-  amountBdt: posMoney,
-  payoutType: payoutTypeSchema,
-  notes: z.string().trim().max(240).default(''),
-});
+const inlinePayoutSchema = z
+  .object({
+    employeeId: z.string().uuid().optional(),
+    staffId: z.string().uuid().optional(),
+    amountBdt: posMoney,
+    payoutType: payoutTypeSchema,
+    notes: z.string().trim().max(240).default(''),
+  })
+  .refine((v) => Boolean(v.employeeId || v.staffId), {
+    message: 'Select a shop employee.',
+  });
 
 const settlementActionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -52,10 +59,32 @@ const settlementActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('record_staff_payout'),
     payoutDate: dateKeySchema,
-    staffId: z.string().uuid(),
+    employeeId: z.string().uuid().optional(),
+    staffId: z.string().uuid().optional(),
     amountBdt: posMoney,
     payoutType: payoutTypeSchema,
     notes: z.string().trim().max(240).default(''),
+  }),
+  z.object({
+    action: z.literal('create_shop_employee'),
+    name: z.string().trim().min(2, 'Enter employee name.').max(80),
+    phone: z.string().trim().max(30).default(''),
+    designation: z
+      .string()
+      .trim()
+      .min(2, 'Enter role or designation.')
+      .max(60)
+      .default('Shop Worker'),
+    monthlyBaseSalaryBdt: nonNegMoney.default(0),
+  }),
+  z.object({
+    action: z.literal('update_shop_employee'),
+    employeeId: z.string().uuid(),
+    name: z.string().trim().min(2).max(80).optional(),
+    phone: z.string().trim().max(30).optional(),
+    designation: z.string().trim().min(2).max(60).optional(),
+    monthlyBaseSalaryBdt: nonNegMoney.optional(),
+    active: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('update_staff_payout'),
@@ -90,6 +119,110 @@ const settlementActionSchema = z.discriminatedUnion('action', [
 
 function isStaffRegularAllowedPayoutType(payoutType: z.infer<typeof payoutTypeSchema>): boolean {
   return payoutType === 'advance' || payoutType === 'daily_allowance' || payoutType === 'other';
+}
+
+async function insertRecipientPayout(
+  db: SupabaseClient<Database>,
+  params: {
+    actorId: string;
+    actorRole: UserRole;
+    payoutDate: string;
+    settlementId?: string;
+    employeeId?: string;
+    staffId?: string;
+    amountBdt: number;
+    payoutType: z.infer<typeof payoutTypeSchema>;
+    notes: string;
+  },
+): Promise<{ ok: true; payoutId: string } | { ok: false; status: number; error: string }> {
+  let targetName = '';
+  let notifyUserId: string | null = null;
+
+  if (params.employeeId) {
+    const { data: emp } = await db
+      .from('shop_employees')
+      .select('id, name')
+      .eq('id', params.employeeId)
+      .maybeSingle();
+    if (!emp) {
+      return { ok: false, status: 404, error: 'Selected shop employee was not found.' };
+    }
+    targetName = emp.name;
+  } else if (params.staffId) {
+    const { data: staff } = await db
+      .from('staff_public_profiles')
+      .select('id, name')
+      .eq('id', params.staffId)
+      .maybeSingle();
+    if (!staff) {
+      return { ok: false, status: 404, error: 'Selected recipient was not found.' };
+    }
+    targetName = staff.name;
+    notifyUserId = staff.id;
+  } else {
+    return { ok: false, status: 400, error: 'Select a shop employee for this payout.' };
+  }
+
+  const amount = roundBdt(params.amountBdt);
+  const { data: payoutRow, error: insertErr } = await db
+    .from('money_staff_payouts')
+    .insert({
+      ...(params.settlementId ? { settlement_id: params.settlementId } : {}),
+      payout_date: params.payoutDate,
+      month_key: params.payoutDate.slice(0, 7),
+      employee_id: params.employeeId ?? null,
+      staff_id: params.staffId ?? null,
+      amount_bdt: amount,
+      payout_type: params.payoutType,
+      notes: params.notes,
+      created_by: params.actorId,
+    })
+    .select('*')
+    .single();
+
+  if (insertErr || !payoutRow) {
+    return {
+      ok: false,
+      status: 500,
+      error: insertErr?.message ?? 'Could not record payout.',
+    };
+  }
+
+  const tasks: PromiseLike<unknown>[] = [
+    db.from('audit_log').insert({
+      actor_id: params.actorId,
+      action: params.employeeId ? 'employee_payout_recorded' : 'staff_payout_recorded',
+      entity_type: 'money_staff_payouts',
+      entity_id: payoutRow.id,
+      details: {
+        employeeId: params.employeeId ?? null,
+        staffId: params.staffId ?? null,
+        recipientName: targetName,
+        payoutDate: params.payoutDate,
+        amountBdt: amount,
+        payoutType: params.payoutType,
+        notes: params.notes,
+        actorRole: params.actorRole,
+      },
+    }),
+  ];
+
+  if (notifyUserId) {
+    tasks.push(
+      db.from('notifications').insert({
+        user_id: notifyUserId,
+        type: 'settlement_payout',
+        title:
+          params.payoutType === 'salary'
+            ? 'Salary Payment Recorded'
+            : `Shop Cash Recorded (${params.payoutType.replace(/_/g, ' ')})`,
+        body: `৳${amount} added to your Oida Oiday account on ${params.payoutDate}${params.notes ? `: ${params.notes}` : '.'}`,
+      }),
+    );
+  }
+
+  await Promise.all(tasks);
+  return { ok: true, payoutId: payoutRow.id };
 }
 
 function resolveRequestedMonthAndYear(
@@ -283,62 +416,20 @@ export async function POST(request: Request) {
     }
 
     if (payload.inlinePayout) {
-      const { data: targetStaff } = await db
-        .from('staff_public_profiles')
-        .select('id, name')
-        .eq('id', payload.inlinePayout.staffId)
-        .maybeSingle();
-
-      if (!targetStaff) {
-        return NextResponse.json({ error: 'Selected employee was not found.' }, { status: 404 });
+      const payoutRes = await insertRecipientPayout(db, {
+        actorId: auth.session.userId,
+        actorRole: auth.session.role,
+        payoutDate: payload.settlementDate,
+        settlementId: savedRow.id,
+        employeeId: payload.inlinePayout.employeeId,
+        staffId: payload.inlinePayout.staffId,
+        amountBdt: payload.inlinePayout.amountBdt,
+        payoutType: payload.inlinePayout.payoutType,
+        notes: payload.inlinePayout.notes,
+      });
+      if (!payoutRes.ok) {
+        return NextResponse.json({ error: payoutRes.error }, { status: payoutRes.status });
       }
-
-      const amount = roundBdt(payload.inlinePayout.amountBdt);
-      const { data: payoutRow, error: payoutErr } = await db
-        .from('money_staff_payouts')
-        .insert({
-          settlement_id: savedRow.id,
-          payout_date: payload.settlementDate,
-          month_key: payload.settlementDate.slice(0, 7),
-          staff_id: payload.inlinePayout.staffId,
-          amount_bdt: amount,
-          payout_type: payload.inlinePayout.payoutType,
-          notes: payload.inlinePayout.notes,
-          created_by: auth.session.userId,
-        })
-        .select('*')
-        .single();
-
-      if (payoutErr || !payoutRow) {
-        return NextResponse.json(
-          { error: payoutErr?.message ?? 'Saved settlement, but failed to record staff payout.' },
-          { status: 500 },
-        );
-      }
-
-      await Promise.all([
-        db.from('audit_log').insert({
-          actor_id: auth.session.userId,
-          action: 'staff_payout_recorded',
-          entity_type: 'money_staff_payouts',
-          entity_id: payoutRow.id,
-          details: {
-            staffId: targetStaff.id,
-            staffName: targetStaff.name,
-            payoutDate: payload.settlementDate,
-            amountBdt: amount,
-            payoutType: payload.inlinePayout.payoutType,
-            notes: payload.inlinePayout.notes,
-            actorRole: auth.session.role,
-          },
-        }),
-        db.from('notifications').insert({
-          user_id: targetStaff.id,
-          type: 'settlement_payout',
-          title: `Shop Cash Recorded (${payload.inlinePayout.payoutType.replace(/_/g, ' ')})`,
-          body: `৳${amount} recorded on ${payload.settlementDate} in your Oida Oiday account${payload.inlinePayout.notes ? `: ${payload.inlinePayout.notes}` : '.'}`,
-        }),
-      ]);
     }
 
     await db.from('audit_log').insert({
@@ -457,71 +548,114 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: targetStaff } = await db
-      .from('staff_public_profiles')
-      .select('id, name')
-      .eq('id', payload.staffId)
-      .maybeSingle();
-
-    if (!targetStaff) {
-      return NextResponse.json({ error: 'Selected employee was not found.' }, { status: 404 });
+    const payoutRes = await insertRecipientPayout(db, {
+      actorId: auth.session.userId,
+      actorRole: auth.session.role,
+      payoutDate: payload.payoutDate,
+      employeeId: payload.employeeId,
+      staffId: payload.staffId,
+      amountBdt: payload.amountBdt,
+      payoutType: payload.payoutType,
+      notes: payload.notes,
+    });
+    if (!payoutRes.ok) {
+      return NextResponse.json({ error: payoutRes.error }, { status: payoutRes.status });
     }
 
-    const amount = roundBdt(payload.amountBdt);
-    const { data: payoutRow, error: insertErr } = await db
-      .from('money_staff_payouts')
-      .insert({
-        payout_date: payload.payoutDate,
-        month_key: payload.payoutDate.slice(0, 7),
-        staff_id: payload.staffId,
-        amount_bdt: amount,
-        payout_type: payload.payoutType,
-        notes: payload.notes,
-        created_by: auth.session.userId,
-      })
-      .select('*')
-      .single();
-
-    if (insertErr || !payoutRow) {
-      return NextResponse.json(
-        { error: insertErr?.message ?? 'Could not record payout.' },
-        { status: 500 },
-      );
-    }
-
-    await Promise.all([
-      db.from('audit_log').insert({
-        actor_id: auth.session.userId,
-        action: 'staff_payout_recorded',
-        entity_type: 'money_staff_payouts',
-        entity_id: payoutRow.id,
-        details: {
-          staffId: targetStaff.id,
-          staffName: targetStaff.name,
-          payoutDate: payload.payoutDate,
-          amountBdt: amount,
-          payoutType: payload.payoutType,
-          notes: payload.notes,
-          actorRole: auth.session.role,
-        },
-      }),
-      db.from('notifications').insert({
-        user_id: targetStaff.id,
-        type: 'settlement_payout',
-        title:
-          payload.payoutType === 'salary'
-            ? 'Salary Payment Recorded'
-            : `Shop Cash Recorded (${payload.payoutType.replace(/_/g, ' ')})`,
-        body: `৳${amount} added to your Oida Oiday account on ${payload.payoutDate}${payload.notes ? `: ${payload.notes}` : '.'}`,
-      }),
-    ]);
-
-    return NextResponse.json({ ok: true, payoutId: payoutRow.id });
+    return NextResponse.json({ ok: true, payoutId: payoutRes.payoutId });
   }
 
   // Remaining management actions are strictly Admin-only
   if (!isAdmin) {
     return NextResponse.json({ error: 'Shop Owner access required.' }, { status: 403 });
+  }
+
+  if (payload.action === 'create_shop_employee') {
+    const { data: created, error: createErr } = await db
+      .from('shop_employees')
+      .insert({
+        name: payload.name,
+        phone: payload.phone,
+        designation: payload.designation,
+        monthly_base_salary_bdt: nonNegativeBdt(payload.monthlyBaseSalaryBdt),
+        active: true,
+        created_by: auth.session.userId,
+      })
+      .select('*')
+      .single();
+
+    if (createErr || !created) {
+      return NextResponse.json(
+        { error: createErr?.message ?? 'Could not add shop employee.' },
+        { status: 500 },
+      );
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: 'shop_employee_created',
+      entity_type: 'shop_employees',
+      entity_id: created.id,
+      details: {
+        name: created.name,
+        designation: created.designation,
+        monthlyBaseSalaryBdt: created.monthly_base_salary_bdt,
+      },
+    });
+
+    return NextResponse.json({ ok: true, employee: created });
+  }
+
+  if (payload.action === 'update_shop_employee') {
+    const patch: {
+      name?: string;
+      phone?: string;
+      designation?: string;
+      monthly_base_salary_bdt?: number;
+      active?: boolean;
+    } = {};
+
+    if (payload.name !== undefined) patch.name = payload.name;
+    if (payload.phone !== undefined) patch.phone = payload.phone;
+    if (payload.designation !== undefined) patch.designation = payload.designation;
+    if (payload.monthlyBaseSalaryBdt !== undefined) {
+      patch.monthly_base_salary_bdt = nonNegativeBdt(payload.monthlyBaseSalaryBdt);
+    }
+    if (payload.active !== undefined) patch.active = payload.active;
+
+    if (Object.keys(patch).length === 0) {
+      return NextResponse.json(
+        { error: 'No employee fields provided to update.' },
+        { status: 400 },
+      );
+    }
+
+    const { data: updated, error: updErr } = await db
+      .from('shop_employees')
+      .update(patch)
+      .eq('id', payload.employeeId)
+      .select('*')
+      .maybeSingle();
+
+    if (updErr || !updated) {
+      return NextResponse.json(
+        { error: updErr?.message ?? 'Shop employee not found.' },
+        { status: updErr ? 500 : 404 },
+      );
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: 'shop_employee_updated',
+      entity_type: 'shop_employees',
+      entity_id: updated.id,
+      details: {
+        name: updated.name,
+        ...patch,
+      },
+    });
+
+    return NextResponse.json({ ok: true, employee: updated });
   }
 
   if (payload.action === 'update_staff_payout') {

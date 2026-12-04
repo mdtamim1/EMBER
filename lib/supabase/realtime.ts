@@ -15,7 +15,8 @@ export type EmberRealtimeTable =
   | 'ledger_entries'
   | 'face_scan_attempts'
   | 'daily_money_settlements'
-  | 'money_staff_payouts';
+  | 'money_staff_payouts'
+  | 'shop_employees';
 
 type TableRow<T extends EmberRealtimeTable> = Database['public']['Tables'][T]['Row'];
 
