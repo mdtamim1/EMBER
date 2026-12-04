@@ -1,0 +1,763 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { nonNegativeBdt, roundBdt } from '@/features/settlement';
+import { getAdminOrSessionClient } from '@/server/attendance-service';
+import { requireApiAuth } from '@/server/auth';
+import { loadMoneySettlementWorkspace } from '@/server/settlement';
+import { toDhakaDateKey } from '@/server/time';
+
+export const dynamic = 'force-dynamic';
+
+const dateKeySchema = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/, 'Use YYYY-MM-DD date format.');
+const nonNegMoney = z.number().finite().min(0).max(100_000_000);
+const posMoney = z.number().finite().positive().max(100_000_000);
+const payoutTypeSchema = z.enum(['advance', 'salary', 'daily_allowance', 'bonus', 'other']);
+
+const inlinePayoutSchema = z.object({
+  staffId: z.string().uuid(),
+  amountBdt: posMoney,
+  payoutType: payoutTypeSchema,
+  notes: z.string().trim().max(240).default(''),
+});
+
+const settlementActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('upsert_daily'),
+    settlementDate: dateKeySchema,
+    cashInBdt: nonNegMoney,
+    openingCashOverrideBdt: nonNegMoney.nullable().optional(),
+    bazarBdt: nonNegMoney,
+    dailyUtilityBdt: nonNegMoney,
+    waterBillBdt: nonNegMoney,
+    electricityBillBdt: nonNegMoney,
+    shopRentBdt: nonNegMoney,
+    employMiscBdt: nonNegMoney,
+    todaySavingsBdt: nonNegMoney,
+    notes: z.string().trim().max(500).default(''),
+    billNotes: z.string().trim().max(300).default(''),
+    markVerified: z.boolean().optional(),
+    inlinePayout: inlinePayoutSchema.nullable().optional(),
+  }),
+  z.object({
+    action: z.literal('update_utility_bill'),
+    settlementDate: dateKeySchema,
+    dailyUtilityBdt: nonNegMoney.optional(),
+    waterBillBdt: nonNegMoney.optional(),
+    electricityBillBdt: nonNegMoney.optional(),
+    shopRentBdt: nonNegMoney.optional(),
+    billNotes: z.string().trim().max(300).optional(),
+  }),
+  z.object({
+    action: z.literal('record_staff_payout'),
+    payoutDate: dateKeySchema,
+    staffId: z.string().uuid(),
+    amountBdt: posMoney,
+    payoutType: payoutTypeSchema,
+    notes: z.string().trim().max(240).default(''),
+  }),
+  z.object({
+    action: z.literal('update_staff_payout'),
+    payoutId: z.string().uuid(),
+    payoutDate: dateKeySchema.optional(),
+    amountBdt: posMoney,
+    payoutType: payoutTypeSchema,
+    notes: z.string().trim().max(240).default(''),
+  }),
+  z.object({
+    action: z.literal('delete_staff_payout'),
+    payoutId: z.string().uuid(),
+    reason: z.string().trim().min(2).max(240).default('Admin correction'),
+  }),
+  z.object({
+    action: z.literal('verify_settlement_day'),
+    settlementDate: dateKeySchema,
+    verified: z.boolean(),
+  }),
+  z.object({
+    action: z.literal('delete_settlement_day'),
+    settlementDate: dateKeySchema,
+    reason: z.string().trim().min(2).max(240).default('Removed erroneous row'),
+  }),
+  z.object({
+    action: z.literal('set_staff_salary_and_access'),
+    staffId: z.string().uuid(),
+    monthlyBaseSalaryBdt: nonNegMoney.optional(),
+    canEnterDailySettlement: z.boolean().optional(),
+  }),
+]);
+
+function isStaffRegularAllowedPayoutType(payoutType: z.infer<typeof payoutTypeSchema>): boolean {
+  return payoutType === 'advance' || payoutType === 'daily_allowance' || payoutType === 'other';
+}
+
+function resolveRequestedMonthAndYear(
+  url: URL,
+  todayDhaka: string,
+): { monthKey: string; year: number } {
+  const rawMonth = url.searchParams.get('month');
+  const rawYear = url.searchParams.get('year');
+  const monthKey =
+    rawMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : todayDhaka.slice(0, 7);
+  const parsedYear = rawYear
+    ? Number.parseInt(rawYear, 10)
+    : Number.parseInt(monthKey.slice(0, 4), 10);
+  const year =
+    Number.isFinite(parsedYear) && parsedYear >= 2020 && parsedYear <= 2099
+      ? parsedYear
+      : Number.parseInt(todayDhaka.slice(0, 4), 10);
+  return { monthKey, year };
+}
+
+export async function GET(request: Request) {
+  const auth = await requireApiAuth();
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  const todayDhaka = toDhakaDateKey(new Date());
+  const { monthKey, year } = resolveRequestedMonthAndYear(new URL(request.url), todayDhaka);
+  const db = await getAdminOrSessionClient();
+
+  const workspace = await loadMoneySettlementWorkspace(db, {
+    viewerId: auth.session.userId,
+    viewerRole: auth.session.role,
+    canEnterDailySettlement: Boolean(auth.session.profile.can_enter_daily_settlement),
+    monthKey,
+    year,
+    todayDhaka,
+  });
+
+  return NextResponse.json({ ok: true, workspace });
+}
+
+export async function POST(request: Request) {
+  const auth = await requireApiAuth();
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+
+  const parsed = settlementActionSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid settlement request.' },
+      { status: 400 },
+    );
+  }
+
+  const payload = parsed.data;
+  const db = await getAdminOrSessionClient();
+  const isAdmin = auth.session.role === 'admin';
+  const hasStaffDelegation = Boolean(auth.session.profile.can_enter_daily_settlement);
+  const todayDhaka = toDhakaDateKey(new Date());
+
+  const assertStaffCanWriteDate = async (
+    targetDate: string,
+    opts?: { allowBillEditOnly?: boolean },
+  ): Promise<{ ok: true } | { ok: false; error: string; status: number }> => {
+    if (isAdmin) return { ok: true };
+    if (!hasStaffDelegation) {
+      return {
+        ok: false,
+        status: 403,
+        error:
+          'Money Settlement is in read-only View Mode. Ask Shop Owner for daily entry permission.',
+      };
+    }
+    if (targetDate !== todayDhaka) {
+      return {
+        ok: false,
+        status: 403,
+        error: `Staff access allows editing today (${todayDhaka}) only. Previous/other dates are locked.`,
+      };
+    }
+    const { data: existingRow } = await db
+      .from('daily_money_settlements')
+      .select('id, is_admin_verified')
+      .eq('settlement_date', targetDate)
+      .maybeSingle();
+
+    if (existingRow?.is_admin_verified) {
+      return {
+        ok: false,
+        status: 403,
+        error: opts?.allowBillEditOnly
+          ? 'Today’s bills are already verified and locked by Shop Owner.'
+          : 'Today’s settlement is already verified and locked by Shop Owner.',
+      };
+    }
+    return { ok: true };
+  };
+
+  if (payload.action === 'upsert_daily') {
+    const access = await assertStaffCanWriteDate(payload.settlementDate);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+
+    if (!isAdmin) {
+      if (payload.openingCashOverrideBdt !== undefined && payload.openingCashOverrideBdt !== null) {
+        return NextResponse.json(
+          { error: 'Only Shop Owner can override opening cash carry-over.' },
+          { status: 403 },
+        );
+      }
+      if (payload.markVerified) {
+        return NextResponse.json(
+          { error: 'Only Shop Owner can mark a settlement verified.' },
+          { status: 403 },
+        );
+      }
+      if (
+        payload.inlinePayout &&
+        !isStaffRegularAllowedPayoutType(payload.inlinePayout.payoutType)
+      ) {
+        return NextResponse.json(
+          { error: 'Month-end salary or bonus payouts require Shop Owner access.' },
+          { status: 403 },
+        );
+      }
+    }
+
+    const { data: existing } = await db
+      .from('daily_money_settlements')
+      .select('*')
+      .eq('settlement_date', payload.settlementDate)
+      .maybeSingle();
+
+    const nowIso = new Date().toISOString();
+    const recordValues = {
+      settlement_date: payload.settlementDate,
+      month_key: payload.settlementDate.slice(0, 7),
+      cash_in_bdt: nonNegativeBdt(payload.cashInBdt),
+      opening_cash_override_bdt:
+        isAdmin && payload.openingCashOverrideBdt !== undefined
+          ? payload.openingCashOverrideBdt === null
+            ? null
+            : nonNegativeBdt(payload.openingCashOverrideBdt)
+          : (existing?.opening_cash_override_bdt ?? null),
+      bazar_bdt: nonNegativeBdt(payload.bazarBdt),
+      daily_utility_bdt: nonNegativeBdt(payload.dailyUtilityBdt),
+      water_bill_bdt: nonNegativeBdt(payload.waterBillBdt),
+      electricity_bill_bdt: nonNegativeBdt(payload.electricityBillBdt),
+      shop_rent_bdt: nonNegativeBdt(payload.shopRentBdt),
+      employ_misc_bdt: nonNegativeBdt(payload.employMiscBdt),
+      today_savings_bdt: nonNegativeBdt(payload.todaySavingsBdt),
+      notes: payload.notes,
+      bill_notes: payload.billNotes,
+      entered_by_role: isAdmin ? 'admin' : 'staff',
+      is_admin_verified: isAdmin
+        ? (payload.markVerified ?? existing?.is_admin_verified ?? false)
+        : false,
+      verified_by:
+        isAdmin && (payload.markVerified ?? existing?.is_admin_verified)
+          ? auth.session.userId
+          : null,
+      verified_at:
+        isAdmin && (payload.markVerified ?? existing?.is_admin_verified)
+          ? (existing?.verified_at ?? nowIso)
+          : null,
+      created_by: existing?.created_by ?? auth.session.userId,
+      updated_by: auth.session.userId,
+    };
+
+    const { data: savedRow, error: upsertErr } = await db
+      .from('daily_money_settlements')
+      .upsert(recordValues, { onConflict: 'settlement_date' })
+      .select('*')
+      .single();
+
+    if (upsertErr || !savedRow) {
+      return NextResponse.json(
+        { error: upsertErr?.message ?? 'Could not save daily settlement.' },
+        { status: 500 },
+      );
+    }
+
+    if (payload.inlinePayout) {
+      const { data: targetStaff } = await db
+        .from('staff_public_profiles')
+        .select('id, name')
+        .eq('id', payload.inlinePayout.staffId)
+        .maybeSingle();
+
+      if (!targetStaff) {
+        return NextResponse.json({ error: 'Selected employee was not found.' }, { status: 404 });
+      }
+
+      const amount = roundBdt(payload.inlinePayout.amountBdt);
+      const { data: payoutRow, error: payoutErr } = await db
+        .from('money_staff_payouts')
+        .insert({
+          settlement_id: savedRow.id,
+          payout_date: payload.settlementDate,
+          month_key: payload.settlementDate.slice(0, 7),
+          staff_id: payload.inlinePayout.staffId,
+          amount_bdt: amount,
+          payout_type: payload.inlinePayout.payoutType,
+          notes: payload.inlinePayout.notes,
+          created_by: auth.session.userId,
+        })
+        .select('*')
+        .single();
+
+      if (payoutErr || !payoutRow) {
+        return NextResponse.json(
+          { error: payoutErr?.message ?? 'Saved settlement, but failed to record staff payout.' },
+          { status: 500 },
+        );
+      }
+
+      await Promise.all([
+        db.from('audit_log').insert({
+          actor_id: auth.session.userId,
+          action: 'staff_payout_recorded',
+          entity_type: 'money_staff_payouts',
+          entity_id: payoutRow.id,
+          details: {
+            staffId: targetStaff.id,
+            staffName: targetStaff.name,
+            payoutDate: payload.settlementDate,
+            amountBdt: amount,
+            payoutType: payload.inlinePayout.payoutType,
+            notes: payload.inlinePayout.notes,
+            actorRole: auth.session.role,
+          },
+        }),
+        db.from('notifications').insert({
+          user_id: targetStaff.id,
+          type: 'settlement_payout',
+          title: `Shop Cash Recorded (${payload.inlinePayout.payoutType.replace(/_/g, ' ')})`,
+          body: `৳${amount} recorded on ${payload.settlementDate} in your EMBER account${payload.inlinePayout.notes ? `: ${payload.inlinePayout.notes}` : '.'}`,
+        }),
+      ]);
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: existing ? 'settlement_day_updated' : 'settlement_day_created',
+      entity_type: 'daily_money_settlements',
+      entity_id: savedRow.id,
+      details: {
+        settlementDate: payload.settlementDate,
+        actorRole: auth.session.role,
+        before: existing
+          ? {
+              cashInBdt: existing.cash_in_bdt,
+              bazarBdt: existing.bazar_bdt,
+              utilityTotalBdt: existing.utility_total_bdt,
+              employTotalBdt: existing.employ_total_bdt,
+              todaySavingsBdt: existing.today_savings_bdt,
+            }
+          : null,
+        after: {
+          cashInBdt: savedRow.cash_in_bdt,
+          bazarBdt: savedRow.bazar_bdt,
+          dailyUtilityBdt: savedRow.daily_utility_bdt,
+          waterBillBdt: savedRow.water_bill_bdt,
+          electricityBillBdt: savedRow.electricity_bill_bdt,
+          shopRentBdt: savedRow.shop_rent_bdt,
+          employMiscBdt: savedRow.employ_misc_bdt,
+          todaySavingsBdt: savedRow.today_savings_bdt,
+        },
+      },
+    });
+
+    return NextResponse.json({ ok: true, settlementId: savedRow.id });
+  }
+
+  if (payload.action === 'update_utility_bill') {
+    const access = await assertStaffCanWriteDate(payload.settlementDate, {
+      allowBillEditOnly: true,
+    });
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+
+    const { data: existing } = await db
+      .from('daily_money_settlements')
+      .select('*')
+      .eq('settlement_date', payload.settlementDate)
+      .maybeSingle();
+
+    const nextRow = {
+      settlement_date: payload.settlementDate,
+      month_key: payload.settlementDate.slice(0, 7),
+      daily_utility_bdt:
+        payload.dailyUtilityBdt !== undefined
+          ? nonNegativeBdt(payload.dailyUtilityBdt)
+          : (existing?.daily_utility_bdt ?? 0),
+      water_bill_bdt:
+        payload.waterBillBdt !== undefined
+          ? nonNegativeBdt(payload.waterBillBdt)
+          : (existing?.water_bill_bdt ?? 0),
+      electricity_bill_bdt:
+        payload.electricityBillBdt !== undefined
+          ? nonNegativeBdt(payload.electricityBillBdt)
+          : (existing?.electricity_bill_bdt ?? 0),
+      shop_rent_bdt:
+        payload.shopRentBdt !== undefined
+          ? nonNegativeBdt(payload.shopRentBdt)
+          : (existing?.shop_rent_bdt ?? 0),
+      bill_notes:
+        payload.billNotes !== undefined ? payload.billNotes : (existing?.bill_notes ?? ''),
+      entered_by_role: existing?.entered_by_role ?? (isAdmin ? 'admin' : 'staff'),
+      created_by: existing?.created_by ?? auth.session.userId,
+      updated_by: auth.session.userId,
+    };
+
+    const { data: savedRow, error: billErr } = await db
+      .from('daily_money_settlements')
+      .upsert(nextRow, { onConflict: 'settlement_date' })
+      .select('*')
+      .single();
+
+    if (billErr || !savedRow) {
+      return NextResponse.json(
+        { error: billErr?.message ?? 'Could not save utility bills.' },
+        { status: 500 },
+      );
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: 'utility_bill_updated',
+      entity_type: 'daily_money_settlements',
+      entity_id: savedRow.id,
+      details: {
+        settlementDate: payload.settlementDate,
+        waterBillBdt: savedRow.water_bill_bdt,
+        electricityBillBdt: savedRow.electricity_bill_bdt,
+        shopRentBdt: savedRow.shop_rent_bdt,
+        dailyUtilityBdt: savedRow.daily_utility_bdt,
+        billNotes: savedRow.bill_notes,
+      },
+    });
+
+    return NextResponse.json({ ok: true, settlementId: savedRow.id });
+  }
+
+  if (payload.action === 'record_staff_payout') {
+    const access = await assertStaffCanWriteDate(payload.payoutDate);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+    if (!isAdmin && !isStaffRegularAllowedPayoutType(payload.payoutType)) {
+      return NextResponse.json(
+        { error: 'Month-end salary & bonus payouts require Shop Owner access.' },
+        { status: 403 },
+      );
+    }
+
+    const { data: targetStaff } = await db
+      .from('staff_public_profiles')
+      .select('id, name')
+      .eq('id', payload.staffId)
+      .maybeSingle();
+
+    if (!targetStaff) {
+      return NextResponse.json({ error: 'Selected employee was not found.' }, { status: 404 });
+    }
+
+    const amount = roundBdt(payload.amountBdt);
+    const { data: payoutRow, error: insertErr } = await db
+      .from('money_staff_payouts')
+      .insert({
+        payout_date: payload.payoutDate,
+        month_key: payload.payoutDate.slice(0, 7),
+        staff_id: payload.staffId,
+        amount_bdt: amount,
+        payout_type: payload.payoutType,
+        notes: payload.notes,
+        created_by: auth.session.userId,
+      })
+      .select('*')
+      .single();
+
+    if (insertErr || !payoutRow) {
+      return NextResponse.json(
+        { error: insertErr?.message ?? 'Could not record payout.' },
+        { status: 500 },
+      );
+    }
+
+    await Promise.all([
+      db.from('audit_log').insert({
+        actor_id: auth.session.userId,
+        action: 'staff_payout_recorded',
+        entity_type: 'money_staff_payouts',
+        entity_id: payoutRow.id,
+        details: {
+          staffId: targetStaff.id,
+          staffName: targetStaff.name,
+          payoutDate: payload.payoutDate,
+          amountBdt: amount,
+          payoutType: payload.payoutType,
+          notes: payload.notes,
+          actorRole: auth.session.role,
+        },
+      }),
+      db.from('notifications').insert({
+        user_id: targetStaff.id,
+        type: 'settlement_payout',
+        title:
+          payload.payoutType === 'salary'
+            ? 'Salary Payment Recorded'
+            : `Shop Cash Recorded (${payload.payoutType.replace(/_/g, ' ')})`,
+        body: `৳${amount} added to your EMBER account on ${payload.payoutDate}${payload.notes ? `: ${payload.notes}` : '.'}`,
+      }),
+    ]);
+
+    return NextResponse.json({ ok: true, payoutId: payoutRow.id });
+  }
+
+  // Remaining management actions are strictly Admin-only
+  if (!isAdmin) {
+    return NextResponse.json({ error: 'Shop Owner access required.' }, { status: 403 });
+  }
+
+  if (payload.action === 'update_staff_payout') {
+    const { data: before } = await db
+      .from('money_staff_payouts')
+      .select('*')
+      .eq('id', payload.payoutId)
+      .maybeSingle();
+
+    if (!before) {
+      return NextResponse.json({ error: 'Payout entry not found.' }, { status: 404 });
+    }
+
+    const nextDate = payload.payoutDate ?? before.payout_date;
+    const { data: updated, error: updateErr } = await db
+      .from('money_staff_payouts')
+      .update({
+        payout_date: nextDate,
+        month_key: nextDate.slice(0, 7),
+        amount_bdt: roundBdt(payload.amountBdt),
+        payout_type: payload.payoutType,
+        notes: payload.notes,
+      })
+      .eq('id', payload.payoutId)
+      .select('*')
+      .single();
+
+    if (updateErr || !updated) {
+      return NextResponse.json(
+        { error: updateErr?.message ?? 'Could not update payout.' },
+        { status: 500 },
+      );
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: 'staff_payout_updated',
+      entity_type: 'money_staff_payouts',
+      entity_id: updated.id,
+      details: {
+        before: {
+          payoutDate: before.payout_date,
+          amountBdt: before.amount_bdt,
+          payoutType: before.payout_type,
+        },
+        after: {
+          payoutDate: updated.payout_date,
+          amountBdt: updated.amount_bdt,
+          payoutType: updated.payout_type,
+        },
+      },
+    });
+
+    return NextResponse.json({ ok: true });
+  }
+
+  if (payload.action === 'delete_staff_payout') {
+    const { data: before } = await db
+      .from('money_staff_payouts')
+      .select('*')
+      .eq('id', payload.payoutId)
+      .maybeSingle();
+
+    if (!before) {
+      return NextResponse.json({ error: 'Payout entry not found.' }, { status: 404 });
+    }
+
+    const { error: deleteErr } = await db
+      .from('money_staff_payouts')
+      .delete()
+      .eq('id', payload.payoutId);
+
+    if (deleteErr) {
+      return NextResponse.json({ error: deleteErr.message }, { status: 500 });
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: 'staff_payout_deleted',
+      entity_type: 'money_staff_payouts',
+      entity_id: payload.payoutId,
+      details: {
+        staffId: before.staff_id,
+        payoutDate: before.payout_date,
+        amountBdt: before.amount_bdt,
+        payoutType: before.payout_type,
+        reason: payload.reason,
+      },
+    });
+
+    return NextResponse.json({ ok: true });
+  }
+
+  if (payload.action === 'verify_settlement_day') {
+    const { data: updated, error: verifyErr } = await db
+      .from('daily_money_settlements')
+      .update({
+        is_admin_verified: payload.verified,
+        verified_by: payload.verified ? auth.session.userId : null,
+        verified_at: payload.verified ? new Date().toISOString() : null,
+        updated_by: auth.session.userId,
+      })
+      .eq('settlement_date', payload.settlementDate)
+      .select('id, settlement_date, is_admin_verified')
+      .maybeSingle();
+
+    if (verifyErr || !updated) {
+      return NextResponse.json(
+        { error: verifyErr?.message ?? 'Settlement entry not found for verification.' },
+        { status: 404 },
+      );
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: payload.verified ? 'settlement_day_verified' : 'settlement_day_unverified',
+      entity_type: 'daily_money_settlements',
+      entity_id: updated.id,
+      details: {
+        settlementDate: payload.settlementDate,
+        verified: payload.verified,
+      },
+    });
+
+    return NextResponse.json({ ok: true });
+  }
+
+  if (payload.action === 'delete_settlement_day') {
+    const { data: before } = await db
+      .from('daily_money_settlements')
+      .select('*')
+      .eq('settlement_date', payload.settlementDate)
+      .maybeSingle();
+
+    if (!before) {
+      return NextResponse.json({ error: 'Settlement row not found.' }, { status: 404 });
+    }
+
+    const { error: deleteErr } = await db
+      .from('daily_money_settlements')
+      .delete()
+      .eq('id', before.id);
+
+    if (deleteErr) {
+      return NextResponse.json({ error: deleteErr.message }, { status: 500 });
+    }
+
+    await db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: 'settlement_day_deleted',
+      entity_type: 'daily_money_settlements',
+      entity_id: before.id,
+      details: {
+        settlementDate: payload.settlementDate,
+        reason: payload.reason,
+        snapshot: {
+          cashInBdt: before.cash_in_bdt,
+          bazarBdt: before.bazar_bdt,
+          utilityTotalBdt: before.utility_total_bdt,
+          employTotalBdt: before.employ_total_bdt,
+          todaySavingsBdt: before.today_savings_bdt,
+        },
+      },
+    });
+
+    return NextResponse.json({ ok: true });
+  }
+
+  // set_staff_salary_and_access
+  const { data: targetUser } = await db
+    .from('users')
+    .select('id, name, role, monthly_base_salary_bdt, can_enter_daily_settlement')
+    .eq('id', payload.staffId)
+    .maybeSingle();
+
+  if (!targetUser) {
+    return NextResponse.json({ error: 'Staff member not found.' }, { status: 404 });
+  }
+
+  const updateFields: {
+    monthly_base_salary_bdt?: number;
+    can_enter_daily_settlement?: boolean;
+  } = {};
+
+  if (payload.monthlyBaseSalaryBdt !== undefined) {
+    updateFields.monthly_base_salary_bdt = nonNegativeBdt(payload.monthlyBaseSalaryBdt);
+  }
+  if (payload.canEnterDailySettlement !== undefined) {
+    updateFields.can_enter_daily_settlement = payload.canEnterDailySettlement;
+  }
+
+  if (Object.keys(updateFields).length === 0) {
+    return NextResponse.json(
+      { error: 'No permission or salary change specified.' },
+      { status: 400 },
+    );
+  }
+
+  const { error: userErr } = await db.from('users').update(updateFields).eq('id', payload.staffId);
+  if (userErr) {
+    return NextResponse.json({ error: userErr.message }, { status: 500 });
+  }
+
+  const auditAndNotify: PromiseLike<unknown>[] = [
+    db.from('audit_log').insert({
+      actor_id: auth.session.userId,
+      action: 'settlement_staff_config_updated',
+      entity_type: 'settlement_permissions',
+      entity_id: payload.staffId,
+      details: {
+        staffName: targetUser.name,
+        previousBaseSalaryBdt: targetUser.monthly_base_salary_bdt,
+        previousCanEnterDailySettlement: targetUser.can_enter_daily_settlement,
+        ...updateFields,
+      },
+    }),
+  ];
+
+  if (
+    payload.canEnterDailySettlement !== undefined &&
+    payload.canEnterDailySettlement !== targetUser.can_enter_daily_settlement
+  ) {
+    auditAndNotify.push(
+      db.from('notifications').insert({
+        user_id: payload.staffId,
+        type: 'settlement_access',
+        title: payload.canEnterDailySettlement
+          ? 'Daily Money Settlement Access Unlocked'
+          : 'Daily Money Settlement Access Paused',
+        body: payload.canEnterDailySettlement
+          ? 'Shop Owner granted you temporary permission to record today’s shop cash & hishab in Staff Portal.'
+          : 'Shop Owner returned your Money Settlement portal to view-only mode.',
+      }),
+    );
+  }
+
+  await Promise.all(auditAndNotify);
+  return NextResponse.json({ ok: true });
+}

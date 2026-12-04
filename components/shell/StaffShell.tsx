@@ -2,7 +2,7 @@
 
 import { useRef, useState, useSyncExternalStore, type ReactNode, type TouchEvent } from 'react';
 import Link from 'next/link';
-import { Bell, Clock, Flame, RefreshCw, Shield } from 'lucide-react';
+import { Bell, Clock, Flame, RefreshCw, Shield, Wallet } from 'lucide-react';
 import { AvatarFireRing } from '@/components/ui/AvatarFireRing';
 import { EmberLogo } from '@/components/ui/EmberLogo';
 import { isAndroidAppUserAgent } from '@/lib/app-context';
@@ -154,6 +154,23 @@ export function StaffShell({
                 <Shield className="h-3.5 w-3.5 text-[#FFB347]" />
                 <span className="hidden sm:inline">Admin</span>
               </Link>
+            )}
+
+            {onSelectTab && (
+              <button
+                type="button"
+                onClick={() => onSelectTab('accounts')}
+                aria-label="Open Money Hishab"
+                className={cn(
+                  'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition',
+                  activeTab === 'accounts'
+                    ? 'border-[#FF6A1A]/60 bg-[#FF6A1A]/20 text-[#FFF7F2]'
+                    : 'border-white/10 bg-white/[0.04] text-[#D7C7BF] hover:border-[#FF6A1A]/40 hover:text-[#FFF7F2]',
+                )}
+              >
+                <Wallet className="h-3.5 w-3.5 text-[#FFB347]" />
+                <span className="hidden sm:inline">Hishab</span>
+              </button>
             )}
 
             {onSelectTab && (

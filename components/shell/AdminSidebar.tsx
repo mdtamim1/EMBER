@@ -15,6 +15,7 @@ import {
   Settings,
   Smartphone,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { AvatarFireRing } from '@/components/ui/AvatarFireRing';
 import { Badge } from '@/components/ui/Badge';
@@ -25,6 +26,7 @@ import { SignOutConfirmButton } from './SignOutConfirmButton';
 
 export type AdminSectionKey =
   | 'dashboard'
+  | 'settlement'
   | 'schedule'
   | 'attendance'
   | 'staff'
@@ -58,6 +60,13 @@ const ADMIN_NAV_ITEMS: Array<{
     href: '/admin',
     icon: LayoutDashboard,
     badge: 'Live',
+  },
+  {
+    key: 'settlement',
+    label: 'Money & Audit',
+    href: '/admin?section=settlement',
+    icon: Wallet,
+    badge: '৳',
   },
   { key: 'schedule', label: 'Schedule', href: '/admin?section=schedule', icon: CalendarRange },
   { key: 'attendance', label: 'Attendance', href: '/admin?section=attendance', icon: ScanFace },

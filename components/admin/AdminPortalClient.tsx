@@ -13,6 +13,7 @@ import {
   MapPin,
   Radio,
   ScanFace,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AdminAuditPanel } from '@/components/admin/AdminAuditPanel';
@@ -23,6 +24,7 @@ import { AdminSchedulePanel } from '@/components/admin/AdminSchedulePanel';
 import { AdminSettingsPanel } from '@/components/admin/AdminSettingsPanel';
 import { AdminStaffPanel, type SafeAdminStaffMember } from '@/components/admin/AdminStaffPanel';
 import { AdminSwapsPanel } from '@/components/admin/AdminSwapsPanel';
+import { AdminMoneySettlementPanel } from '@/components/settlement/AdminMoneySettlementPanel';
 import {
   AdminPendingHandoversPanel,
   type AdminPendingHandoverItem,
@@ -39,10 +41,12 @@ import {
   useToast,
 } from '@/components/ui';
 import type { MonthlyAccountingReport } from '@/features/reports';
+import { formatBdt } from '@/features/settlement';
 import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
 import { cn, getInitials } from '@/lib/utils';
 import type { ShopBiometricSettings } from '@/server/attendance-service';
+import type { MoneySettlementWorkspacePayload } from '@/server/settlement';
 import type { Database } from '@/types/database';
 
 type ScheduleRow = Database['public']['Tables']['schedule']['Row'];
@@ -178,6 +182,7 @@ interface AdminPortalClientProps {
   settings: ShopBiometricSettings;
   initialMonthlyReport: MonthlyAccountingReport;
   initialMonthClosure: ClosureRow | null;
+  initialSettlementWorkspace: MoneySettlementWorkspacePayload;
 }
 
 export function AdminPortalClient({
@@ -198,6 +203,7 @@ export function AdminPortalClient({
   settings,
   initialMonthlyReport,
   initialMonthClosure,
+  initialSettlementWorkspace,
 }: AdminPortalClientProps) {
   const router = useRouter();
   const { pushToast } = useToast();
@@ -222,6 +228,8 @@ export function AdminPortalClient({
       'swap_requests',
       'ledger_entries',
       'face_scan_attempts',
+      'daily_money_settlements',
+      'money_staff_payouts',
     ],
     onChange: (table) => {
       pushToast({
@@ -481,6 +489,49 @@ export function AdminPortalClient({
                   </div>
                 </TiltCard>
               </div>
+
+              {/* Money Settlement Quick Command Card */}
+              <GlassCard
+                variant="ember"
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF6A1A]/20 text-[#FFB347]">
+                    <Wallet className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-display text-sm font-bold text-[#FFF7F2]">
+                        Money Settlement · {initialSettlementWorkspace.monthLedger.monthLabel}
+                      </p>
+                      <Badge variant="gold">
+                        {initialSettlementWorkspace.monthLedger.totals.daysLogged} days logged
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[#D7C7BF]">
+                      Sell{' '}
+                      <span className="font-mono font-semibold text-emerald-300">
+                        {formatBdt(initialSettlementWorkspace.monthLedger.totals.totalSellBdt)}
+                      </span>{' '}
+                      · Closing Cash{' '}
+                      <span className="font-mono font-semibold text-[#FFF7F2]">
+                        {formatBdt(initialSettlementWorkspace.monthLedger.totals.closingCashInBdt)}
+                      </span>{' '}
+                      · Savings{' '}
+                      <span className="font-mono font-semibold text-[#FFB347]">
+                        {formatBdt(initialSettlementWorkspace.monthLedger.totals.totalSavingsBdt)}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <GlowButton
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setActiveSection('settlement')}
+                >
+                  Open Money Settlement
+                </GlowButton>
+              </GlassCard>
 
               {/* Active Floor & Alerts Monitor */}
               <GlassCard variant="default" className="space-y-3">
@@ -1098,6 +1149,13 @@ export function AdminPortalClient({
               initialReport={initialMonthlyReport}
               initialClosure={initialMonthClosure}
               onRefresh={() => router.refresh()}
+            />
+          )}
+
+          {activeSection === 'settlement' && (
+            <AdminMoneySettlementPanel
+              initialWorkspace={initialSettlementWorkspace}
+              onRefreshParent={() => router.refresh()}
             />
           )}
         </PageTransition>

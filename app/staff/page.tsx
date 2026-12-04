@@ -10,6 +10,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createPrivateFaceSignedUrl, getAdminOrSessionClient } from '@/server/attendance-service';
 import { requireAuthenticatedRole } from '@/server/auth';
 import { runPreShiftReminderScheduler } from '@/server/notifications';
+import { loadMoneySettlementWorkspace } from '@/server/settlement';
 import { runAutoCloseExpiredShifts } from '@/server/shifts';
 import { runAutoExpireSwapRequests } from '@/server/swaps';
 import { toDhakaDateKey } from '@/server/time';
@@ -59,6 +60,7 @@ export default async function StaffPortalPage() {
     swapRequestsRes,
     settingsRes,
     myPhotoSignedUrl,
+    settlementWorkspace,
   ] = await Promise.all([
     supabase.from('staff_public_profiles').select('*').order('name'),
     supabase
@@ -97,6 +99,14 @@ export default async function StaffPortalPage() {
       .eq('id', 1)
       .maybeSingle(),
     createPrivateFaceSignedUrl(storageClient, session.profile.photo_url, 3600),
+    loadMoneySettlementWorkspace(storageClient, {
+      viewerId: session.userId,
+      viewerRole: session.role === 'admin' ? 'admin' : 'staff',
+      canEnterDailySettlement: Boolean(session.profile.can_enter_daily_settlement),
+      monthKey: todayDhaka.slice(0, 7),
+      year: Number.parseInt(todayDhaka.slice(0, 4), 10),
+      todayDhaka,
+    }),
   ]);
 
   const profiles = profilesRes.data ?? [];
@@ -254,6 +264,7 @@ export default async function StaffPortalPage() {
       handoverTimeoutMinutes={handoverTimeoutMinutes}
       shopGeofence={shopGeofence}
       swapRequests={swapRequestsRes.data ?? []}
+      initialSettlementWorkspace={settlementWorkspace}
     />
   );
 }

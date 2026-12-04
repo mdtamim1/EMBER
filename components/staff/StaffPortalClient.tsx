@@ -13,10 +13,12 @@ import {
   Scale,
   ScanFace,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { FaceCheckInScanner } from '@/components/attendance/FaceCheckInScanner';
 import { PushSubscriptionPrompt } from '@/components/notifications/PushSubscriptionPrompt';
 import { VoiceShiftAlertOverlay } from '@/components/notifications/VoiceShiftAlertOverlay';
+import { StaffMoneySettlementPanel } from '@/components/settlement/StaffMoneySettlementPanel';
 import {
   HandoverStatusCards,
   LiveDutyTimerCard,
@@ -41,6 +43,7 @@ import {
 } from '@/components/ui';
 import { computeColleagueBalances, computeStaffDutyHours } from '@/features/ledger';
 import { buildMonthlyAccountingReport } from '@/features/reports';
+import { formatBdt } from '@/features/settlement';
 import { deliverImmediateNativeNotification, syncShiftLocalReminders } from '@/lib/capacitor';
 import { SHIFT_WINDOWS, SHOP_TIMEZONE } from '@/lib/constants';
 import type { ShopGeofenceConfig } from '@/lib/geofence';
@@ -48,6 +51,7 @@ import { getPendingOfflineQueue, refreshOfflineBootstrapContext } from '@/lib/of
 import { syncPendingOfflineCheckIns } from '@/lib/offline-sync';
 import { useEmberRealtime } from '@/lib/supabase/realtime';
 import { formatMinutesAsDuration, getInitials } from '@/lib/utils';
+import type { MoneySettlementWorkspacePayload } from '@/server/settlement';
 import type { ShiftCode, UserRole } from '@/types';
 import type { Database } from '@/types/database';
 import { StaffDutyView } from './StaffDutyView';
@@ -94,6 +98,7 @@ interface StaffPortalClientProps {
   handoverTimeoutMinutes: number;
   shopGeofence: ShopGeofenceConfig;
   swapRequests: SwapRow[];
+  initialSettlementWorkspace: MoneySettlementWorkspacePayload;
 }
 
 function getHeroDutyStatus(
@@ -168,6 +173,14 @@ const REALTIME_UPDATES: Record<string, { title: string; description: string }> =
   swap_requests: { title: 'Duty Swap Updated', description: 'Swap request status refreshed.' },
   ledger_entries: { title: 'Hours Ledger Updated', description: 'Duty hour balance updated.' },
   team_activity_feed: { title: 'Team Activity', description: 'New shop floor update.' },
+  daily_money_settlements: {
+    title: 'Shop Hishab Updated',
+    description: 'Daily money settlement synchronized.',
+  },
+  money_staff_payouts: {
+    title: 'Salary / Cash Account Updated',
+    description: 'New cash or salary payout recorded.',
+  },
 };
 
 export function StaffPortalClient({
@@ -193,6 +206,7 @@ export function StaffPortalClient({
   handoverTimeoutMinutes,
   shopGeofence,
   swapRequests,
+  initialSettlementWorkspace,
 }: StaffPortalClientProps) {
   const router = useRouter();
   const { pushToast } = useToast();
@@ -322,6 +336,8 @@ export function StaffPortalClient({
       'handovers',
       'swap_requests',
       'ledger_entries',
+      'daily_money_settlements',
+      'money_staff_payouts',
     ],
     onChange: (table) => {
       const msg = REALTIME_UPDATES[table] ?? {
@@ -715,6 +731,58 @@ export function StaffPortalClient({
                 </div>
               </TiltCard>
 
+              {/* Quick Shop Hishab & My Salary Shortcut */}
+              <GlassCard
+                variant={
+                  initialSettlementWorkspace.viewerCanEnterDailySettlement ? 'ember' : 'default'
+                }
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF6A1A]/18 text-[#FFB347]">
+                    <Wallet className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-display text-sm font-bold text-[#FFF7F2]">
+                        Shop Hishab &amp; My Cash Account
+                      </p>
+                      <Badge
+                        variant={
+                          initialSettlementWorkspace.viewerCanEnterDailySettlement
+                            ? 'approved'
+                            : 'neutral'
+                        }
+                      >
+                        {initialSettlementWorkspace.viewerCanEnterDailySettlement
+                          ? 'Today Entry Unlocked'
+                          : 'View Only'}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[#9B8A82]">
+                      {initialSettlementWorkspace.staffAccounts[0]
+                        ? `Month Taken: ${formatBdt(
+                            initialSettlementWorkspace.staffAccounts[0].totalReceivedBdt,
+                          )} · Due: ${formatBdt(
+                            initialSettlementWorkspace.staffAccounts[0].remainingSalaryDueBdt,
+                          )}`
+                        : `${initialSettlementWorkspace.monthLedger.monthLabel} daily sheet`}
+                    </p>
+                  </div>
+                </div>
+                <GlowButton
+                  variant={
+                    initialSettlementWorkspace.viewerCanEnterDailySettlement
+                      ? 'primary'
+                      : 'secondary'
+                  }
+                  size="sm"
+                  onClick={() => setActiveTab('accounts')}
+                >
+                  Open Hishab
+                </GlowButton>
+              </GlassCard>
+
               {latestAttendance && (
                 <GlassCard variant="default" className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -850,6 +918,13 @@ export function StaffPortalClient({
 
           {activeTab === 'hours' && (
             <StaffHoursPanel summary={hoursSummary} monthlyRow={myMonthlyRow} />
+          )}
+
+          {activeTab === 'accounts' && (
+            <StaffMoneySettlementPanel
+              initialWorkspace={initialSettlementWorkspace}
+              onRefreshParent={() => router.refresh()}
+            />
           )}
 
           {activeTab === 'team' && (

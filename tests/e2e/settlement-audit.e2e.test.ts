@@ -1,0 +1,494 @@
+import crypto from 'node:crypto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toDhakaDateKey } from '@/server/time';
+
+const IDS = {
+  admin: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01',
+  staffA: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa02',
+  staffB: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa03',
+};
+
+type DbRow = Record<string, unknown>;
+
+function createSettlementMockDb() {
+  const tables: Record<string, DbRow[]> = {
+    users: [
+      {
+        id: IDS.admin,
+        name: 'Shop Owner',
+        role: 'admin',
+        active: true,
+        monthly_base_salary_bdt: 0,
+        can_enter_daily_settlement: true,
+      },
+      {
+        id: IDS.staffA,
+        name: 'Md Jisan',
+        role: 'staff',
+        active: true,
+        monthly_base_salary_bdt: 12000,
+        can_enter_daily_settlement: false,
+      },
+      {
+        id: IDS.staffB,
+        name: 'Nadia Islam',
+        role: 'staff',
+        active: true,
+        monthly_base_salary_bdt: 10000,
+        can_enter_daily_settlement: false,
+      },
+    ],
+    staff_public_profiles: [
+      { id: IDS.admin, name: 'Shop Owner', role: 'admin', active: true },
+      { id: IDS.staffA, name: 'Md Jisan', role: 'staff', active: true },
+      { id: IDS.staffB, name: 'Nadia Islam', role: 'staff', active: true },
+    ],
+    daily_money_settlements: [],
+    money_staff_payouts: [],
+    notifications: [],
+    audit_log: [],
+  };
+
+  const recomputeEmployPayouts = (date: string) => {
+    const settlement = tables.daily_money_settlements.find((r) => r.settlement_date === date);
+    if (!settlement) return;
+    const sum = tables.money_staff_payouts
+      .filter((p) => p.payout_date === date)
+      .reduce((acc, p) => acc + Number(p.amount_bdt ?? 0), 0);
+    settlement.employ_payouts_bdt = sum;
+    settlement.employ_total_bdt = Number(settlement.employ_misc_bdt ?? 0) + sum;
+    settlement.utility_total_bdt =
+      Number(settlement.daily_utility_bdt ?? 0) +
+      Number(settlement.water_bill_bdt ?? 0) +
+      Number(settlement.electricity_bill_bdt ?? 0) +
+      Number(settlement.shop_rent_bdt ?? 0);
+  };
+
+  const from = (tableName: string) => {
+    let mode: 'select' | 'insert' | 'upsert' | 'update' | 'delete' = 'select';
+    let payloadData: DbRow | DbRow[] | null = null;
+    const predicates: Array<(row: DbRow) => boolean> = [];
+    const orders: Array<{ col: string; ascending: boolean }> = [];
+    let limitCount: number | null = null;
+
+    const execute = () => {
+      const list = tables[tableName] ?? [];
+      const matches = (row: DbRow) => predicates.every((fn) => fn(row));
+
+      if (mode === 'insert') {
+        const items = Array.isArray(payloadData) ? payloadData : [payloadData ?? {}];
+        const inserted = items.map((item) => {
+          const now = new Date().toISOString();
+          const record: DbRow = {
+            id: (item.id as string | undefined) ?? crypto.randomUUID(),
+            created_at: now,
+            updated_at: now,
+            ...item,
+          };
+
+          if (tableName === 'money_staff_payouts') {
+            const pDate = String(record.payout_date);
+            let settlement = tables.daily_money_settlements.find(
+              (s) => s.settlement_date === pDate,
+            );
+            if (!settlement) {
+              settlement = {
+                id: crypto.randomUUID(),
+                settlement_date: pDate,
+                month_key: pDate.slice(0, 7),
+                cash_in_bdt: 0,
+                opening_cash_override_bdt: null,
+                bazar_bdt: 0,
+                daily_utility_bdt: 0,
+                water_bill_bdt: 0,
+                electricity_bill_bdt: 0,
+                shop_rent_bdt: 0,
+                utility_total_bdt: 0,
+                employ_misc_bdt: 0,
+                employ_payouts_bdt: 0,
+                employ_total_bdt: 0,
+                today_savings_bdt: 0,
+                notes: '',
+                bill_notes: '',
+                entered_by_role: 'admin',
+                is_admin_verified: false,
+                verified_by: null,
+                verified_at: null,
+                created_by: record.created_by ?? null,
+                updated_by: record.created_by ?? null,
+                created_at: now,
+                updated_at: now,
+              };
+              tables.daily_money_settlements.push(settlement);
+            }
+            record.settlement_id = settlement.id;
+            list.push(record);
+            recomputeEmployPayouts(pDate);
+            return { ...record };
+          }
+
+          list.push(record);
+          return { ...record };
+        });
+        return { data: inserted, error: null };
+      }
+
+      if (mode === 'upsert') {
+        const item = (Array.isArray(payloadData) ? payloadData[0] : payloadData) ?? {};
+        const dateKey = String(item.settlement_date);
+        const now = new Date().toISOString();
+        const existing = list.find((r) => r.settlement_date === dateKey);
+        if (existing) {
+          Object.assign(existing, item, { updated_at: now });
+          recomputeEmployPayouts(dateKey);
+          return { data: [{ ...existing }], error: null };
+        }
+        const record: DbRow = {
+          id: crypto.randomUUID(),
+          cash_in_bdt: 0,
+          opening_cash_override_bdt: null,
+          bazar_bdt: 0,
+          daily_utility_bdt: 0,
+          water_bill_bdt: 0,
+          electricity_bill_bdt: 0,
+          shop_rent_bdt: 0,
+          employ_misc_bdt: 0,
+          employ_payouts_bdt: 0,
+          today_savings_bdt: 0,
+          notes: '',
+          bill_notes: '',
+          entered_by_role: 'admin',
+          is_admin_verified: false,
+          verified_by: null,
+          verified_at: null,
+          created_at: now,
+          updated_at: now,
+          ...item,
+        };
+        list.push(record);
+        recomputeEmployPayouts(dateKey);
+        return { data: [{ ...record }], error: null };
+      }
+
+      if (mode === 'update') {
+        const updated: DbRow[] = [];
+        for (const row of list) {
+          if (matches(row)) {
+            const prevDate = row.payout_date ? String(row.payout_date) : null;
+            Object.assign(row, payloadData, { updated_at: new Date().toISOString() });
+            if (tableName === 'money_staff_payouts') {
+              if (prevDate) recomputeEmployPayouts(prevDate);
+              recomputeEmployPayouts(String(row.payout_date));
+            }
+            updated.push({ ...row });
+          }
+        }
+        return { data: updated, error: null };
+      }
+
+      if (mode === 'delete') {
+        const kept: DbRow[] = [];
+        const deleted: DbRow[] = [];
+        for (const row of list) {
+          if (matches(row)) deleted.push(row);
+          else kept.push(row);
+        }
+        tables[tableName] = kept;
+        if (tableName === 'money_staff_payouts') {
+          for (const d of deleted) recomputeEmployPayouts(String(d.payout_date));
+        }
+        return { data: deleted, error: null };
+      }
+
+      let rows = list.filter(matches).map((r) => ({ ...r }));
+      for (const ord of [...orders].reverse()) {
+        rows.sort((a, b) => {
+          const va = String(a[ord.col] ?? '');
+          const vb = String(b[ord.col] ?? '');
+          return ord.ascending ? va.localeCompare(vb) : vb.localeCompare(va);
+        });
+      }
+      if (limitCount !== null) rows = rows.slice(0, limitCount);
+      return { data: rows, error: null };
+    };
+
+    const builder: Record<string, unknown> = {
+      select() {
+        return builder;
+      },
+      insert(data: DbRow | DbRow[]) {
+        mode = 'insert';
+        payloadData = data;
+        return builder;
+      },
+      upsert(data: DbRow | DbRow[]) {
+        mode = 'upsert';
+        payloadData = data;
+        return builder;
+      },
+      update(patch: DbRow) {
+        mode = 'update';
+        payloadData = patch;
+        return builder;
+      },
+      delete() {
+        mode = 'delete';
+        return builder;
+      },
+      eq(col: string, val: unknown) {
+        predicates.push((row) => row[col] === val);
+        return builder;
+      },
+      in(col: string, vals: unknown[]) {
+        predicates.push((row) => vals.includes(row[col]));
+        return builder;
+      },
+      lt(col: string, val: string | number) {
+        predicates.push((row) => String(row[col] ?? '') < String(val));
+        return builder;
+      },
+      gte(col: string, val: string | number) {
+        predicates.push((row) => String(row[col] ?? '') >= String(val));
+        return builder;
+      },
+      lte(col: string, val: string | number) {
+        predicates.push((row) => String(row[col] ?? '') <= String(val));
+        return builder;
+      },
+      order(col: string, opts?: { ascending?: boolean }) {
+        orders.push({ col, ascending: opts?.ascending ?? true });
+        return builder;
+      },
+      limit(n: number) {
+        limitCount = n;
+        return builder;
+      },
+      async single() {
+        const res = execute();
+        if (!res.data[0]) return { data: null, error: { message: 'Not found' } };
+        return { data: res.data[0], error: null };
+      },
+      async maybeSingle() {
+        const res = execute();
+        return { data: res.data[0] ?? null, error: null };
+      },
+      then(onFulfilled?: (val: { data: DbRow[]; error: null }) => unknown) {
+        return Promise.resolve(execute()).then(onFulfilled);
+      },
+    };
+    return builder;
+  };
+
+  return { tables, client: { from } };
+}
+
+const mockState = vi.hoisted(() => ({
+  db: null as ReturnType<typeof createSettlementMockDb> | null,
+  currentUserId: '' as string,
+}));
+
+vi.mock('@/server/attendance-service', () => ({
+  getAdminOrSessionClient: async () => mockState.db!.client,
+}));
+
+vi.mock('@/server/auth', () => ({
+  requireApiAuth: async (requiredRole?: 'admin' | 'staff') => {
+    const user = mockState.db!.tables.users.find((u) => u.id === mockState.currentUserId);
+    if (!user) return { ok: false, status: 401, error: 'Auth required' };
+    if (requiredRole === 'admin' && user.role !== 'admin') {
+      return { ok: false, status: 403, error: 'Admin required' };
+    }
+    return {
+      ok: true,
+      session: {
+        userId: user.id,
+        role: user.role,
+        profile: { ...user },
+        profileSynced: true,
+      },
+    };
+  },
+}));
+
+import { GET as getSettlement, POST as postSettlement } from '@/app/api/settlement/route';
+
+function makePost(body: unknown) {
+  return new Request('http://localhost:3000/api/settlement', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+describe('Money Settlement & Business Audit E2E Workflow', () => {
+  const todayDhaka = toDhakaDateKey(new Date());
+  const yesterdayDate = toDhakaDateKey(new Date(Date.now() - 86_400_000));
+
+  beforeEach(() => {
+    mockState.db = createSettlementMockDb();
+    mockState.currentUserId = IDS.admin;
+  });
+
+  it('enforces staff view-only mode, allows delegated Leave Mode entry ONLY on todayDhaka, tracks bills + employee salary, and locks past dates', async () => {
+    // 1. Seed yesterday's closing Cash In = 2000 by Admin
+    const seedYesterday = await postSettlement(
+      makePost({
+        action: 'upsert_daily',
+        settlementDate: yesterdayDate,
+        cashInBdt: 2000,
+        bazarBdt: 3000,
+        dailyUtilityBdt: 200,
+        waterBillBdt: 500,
+        electricityBillBdt: 0,
+        shopRentBdt: 0,
+        employMiscBdt: 0,
+        todaySavingsBdt: 1000,
+        notes: 'Yesterday closed cleanly',
+      }),
+    );
+    expect(seedYesterday.status).toBe(200);
+
+    // 2. Non-delegated Staff A tries to enter today's settlement -> blocked 403 (View Mode Only)
+    mockState.currentUserId = IDS.staffA;
+    const blockedViewOnly = await postSettlement(
+      makePost({
+        action: 'upsert_daily',
+        settlementDate: todayDhaka,
+        cashInBdt: 5000,
+        bazarBdt: 4000,
+        dailyUtilityBdt: 300,
+        waterBillBdt: 0,
+        electricityBillBdt: 0,
+        shopRentBdt: 0,
+        employMiscBdt: 0,
+        todaySavingsBdt: 2000,
+      }),
+    );
+    expect(blockedViewOnly.status).toBe(403);
+
+    // 3. Admin grants Leave Mode access to Staff A
+    mockState.currentUserId = IDS.admin;
+    const grantRes = await postSettlement(
+      makePost({
+        action: 'set_staff_salary_and_access',
+        staffId: IDS.staffA,
+        canEnterDailySettlement: true,
+      }),
+    );
+    expect(grantRes.status).toBe(200);
+
+    // 4. Delegated Staff A tries to edit yesterday -> MUST BE BLOCKED 403
+    mockState.currentUserId = IDS.staffA;
+    const blockedPastEdit = await postSettlement(
+      makePost({
+        action: 'upsert_daily',
+        settlementDate: yesterdayDate,
+        cashInBdt: 9999,
+        bazarBdt: 0,
+        dailyUtilityBdt: 0,
+        waterBillBdt: 0,
+        electricityBillBdt: 0,
+        shopRentBdt: 0,
+        employMiscBdt: 0,
+        todaySavingsBdt: 0,
+      }),
+    );
+    expect(blockedPastEdit.status).toBe(403);
+
+    // 5. Delegated Staff A submits today's settlement + records 1000 BDT advance given to Staff A
+    const staffSaveToday = await postSettlement(
+      makePost({
+        action: 'upsert_daily',
+        settlementDate: todayDhaka,
+        cashInBdt: 6000,
+        bazarBdt: 4000,
+        dailyUtilityBdt: 500,
+        waterBillBdt: 0,
+        electricityBillBdt: 0,
+        shopRentBdt: 0,
+        employMiscBdt: 0,
+        todaySavingsBdt: 2500,
+        notes: 'Admin on leave, entered by staff',
+        inlinePayout: {
+          staffId: IDS.staffA,
+          amountBdt: 1000,
+          payoutType: 'advance',
+          notes: 'Took 1000 from cash drawer',
+        },
+      }),
+    );
+    expect(staffSaveToday.status).toBe(200);
+
+    // 6. Admin adds Current Bill (1200) + Dokan Vara (10000) and pays remaining month-end salary (11000) to Staff A on todayDhaka
+    mockState.currentUserId = IDS.admin;
+    const billRes = await postSettlement(
+      makePost({
+        action: 'update_utility_bill',
+        settlementDate: todayDhaka,
+        electricityBillBdt: 1200,
+        shopRentBdt: 10000,
+        billNotes: 'DESCO + December Shop Rent',
+      }),
+    );
+    expect(billRes.status).toBe(200);
+
+    const salaryRes = await postSettlement(
+      makePost({
+        action: 'record_staff_payout',
+        payoutDate: todayDhaka,
+        staffId: IDS.staffA,
+        amountBdt: 11000,
+        payoutType: 'salary',
+        notes: 'Month-end salary close',
+      }),
+    );
+    expect(salaryRes.status).toBe(200);
+
+    // 7. Admin verifies/locks today's settlement -> Staff A can no longer edit today!
+    const verifyRes = await postSettlement(
+      makePost({
+        action: 'verify_settlement_day',
+        settlementDate: todayDhaka,
+        verified: true,
+      }),
+    );
+    expect(verifyRes.status).toBe(200);
+
+    mockState.currentUserId = IDS.staffA;
+    const blockedAfterVerify = await postSettlement(
+      makePost({
+        action: 'upsert_daily',
+        settlementDate: todayDhaka,
+        cashInBdt: 7000,
+        bazarBdt: 4000,
+        dailyUtilityBdt: 500,
+        waterBillBdt: 0,
+        electricityBillBdt: 1200,
+        shopRentBdt: 10000,
+        employMiscBdt: 0,
+        todaySavingsBdt: 2500,
+      }),
+    );
+    expect(blockedAfterVerify.status).toBe(403);
+
+    // 8. Verify GET /api/settlement from Staff A perspective:
+    // Cash In (6000) + Bazar (4000) + Utility (500+1200+10000=11700) + Employ (1000+11000=12000) + Savings (2500) - Prev Cash (2000) = 34200 Today Sell
+    const monthKey = todayDhaka.slice(0, 7);
+    const staffGet = await getSettlement(
+      new Request(`http://localhost:3000/api/settlement?month=${monthKey}`),
+    );
+    expect(staffGet.status).toBe(200);
+    const { workspace } = await staffGet.json();
+    const todayComputed = workspace.monthLedger.days.find(
+      (d: { settlementDate: string }) => d.settlementDate === todayDhaka,
+    );
+    expect(todayComputed.prevCashBdt).toBe(2000);
+    expect(todayComputed.utilityTotalBdt).toBe(11700);
+    expect(todayComputed.employTotalBdt).toBe(12000);
+    expect(todayComputed.todaySellBdt).toBe(34200);
+    expect(workspace.staffAccounts).toHaveLength(1);
+    expect(workspace.staffAccounts[0].totalReceivedBdt).toBe(12000);
+    expect(workspace.staffAccounts[0].remainingSalaryDueBdt).toBe(0);
+    expect(workspace.recentAuditLogs).toEqual([]); // Hidden from staff
+  });
+});

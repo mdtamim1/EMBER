@@ -17,6 +17,7 @@ import {
 import { requireAuthenticatedRole } from '@/server/auth';
 import { runPreShiftReminderScheduler } from '@/server/notifications';
 import { loadMonthlyAccountingSnapshot } from '@/server/reports';
+import { loadMoneySettlementWorkspace } from '@/server/settlement';
 import { runAutoCloseExpiredShifts } from '@/server/shifts';
 import { runAutoExpireSwapRequests } from '@/server/swaps';
 import { toDhakaDateKey } from '@/server/time';
@@ -73,6 +74,7 @@ export default async function AdminPanelPage() {
     deliveriesRes,
     settings,
     monthlySnapshot,
+    settlementWorkspace,
   ] = await Promise.all([
     supabase.from('users').select('*').order('role').order('name'),
     supabase
@@ -109,6 +111,14 @@ export default async function AdminPanelPage() {
       .limit(60),
     loadShopBiometricSettings(storageClient),
     loadMonthlyAccountingSnapshot(storageClient, todayDhaka.slice(0, 7), now),
+    loadMoneySettlementWorkspace(storageClient, {
+      viewerId: session.userId,
+      viewerRole: 'admin',
+      canEnterDailySettlement: true,
+      monthKey: todayDhaka.slice(0, 7),
+      year: Number.parseInt(todayDhaka.slice(0, 4), 10),
+      todayDhaka,
+    }),
   ]);
 
   const rawAttendance = attendanceRes.data ?? [];
@@ -206,6 +216,7 @@ export default async function AdminPanelPage() {
       settings={settings}
       initialMonthlyReport={monthlySnapshot.report}
       initialMonthClosure={monthlySnapshot.closure}
+      initialSettlementWorkspace={settlementWorkspace}
     />
   );
 }

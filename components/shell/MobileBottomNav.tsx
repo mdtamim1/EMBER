@@ -7,7 +7,8 @@ import { triggerHaptic } from '@/lib/haptics';
 import { EMBER_SPRING } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
-export type StaffNavKey = 'home' | 'duty' | 'hours' | 'team' | 'ledger' | 'alerts' | 'profile';
+export type StaffNavKey =
+  'home' | 'duty' | 'hours' | 'accounts' | 'team' | 'ledger' | 'alerts' | 'profile';
 
 interface MobileBottomNavProps {
   activeTab: StaffNavKey;
