@@ -31,14 +31,20 @@ import {
 import { triggerHaptic } from '@/lib/haptics';
 import { enqueueOfflineCheckIn, getLocalOfflineContext } from '@/lib/offline-queue';
 import {
-  captureVideoFrameAsJpeg,
+  canvasToJpegDataUrl,
+  captureVideoFrameCanvas,
   LivenessTracker,
   mapCameraError,
   requestFrontCameraStream,
   stopMediaStream,
   type CameraErrorInfo,
 } from '@/features/attendance';
-import { detectFaceFromVideo, loadFaceModels } from '@/features/attendance/face-engine';
+import {
+  detectFastFaceFrame,
+  extractFaceDescriptorFromInput,
+  loadFastDetectorModels,
+  preloadFaceModels,
+} from '@/features/attendance/face-engine';
 import { cn } from '@/lib/utils';
 import { EmberParticleBurst } from './EmberParticleBurst';
 
@@ -95,14 +101,25 @@ export function FaceCheckInScanner({
   onClose,
   onSuccessComplete,
 }: FaceCheckInScannerProps) {
+  const geofenceRef = useRef(geofence);
+  const staffIdRef = useRef(staffId);
+  const onSuccessCompleteRef = useRef(onSuccessComplete);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const trackerRef = useRef(new LivenessTracker());
   const locationRef = useRef<DeviceCheckInLocation | null>(null);
   const locationPromiseRef = useRef<Promise<DeviceCheckInLocation> | null>(null);
   const sessionIdRef = useRef(0);
+  const scanTimerRef = useRef<number | null>(null);
   const loopActiveRef = useRef(false);
+  const extractingDescriptorRef = useRef(false);
   const submittingRef = useRef(false);
+
+  useEffect(() => {
+    geofenceRef.current = geofence;
+    staffIdRef.current = staffId;
+    onSuccessCompleteRef.current = onSuccessComplete;
+  }, [geofence, staffId, onSuccessComplete]);
 
   const [phase, setPhase] = useState<ScannerPhase>('initializing');
   const [statusPrompt, setStatusPrompt] = useState('Starting front camera & biometric engine...');
@@ -130,6 +147,11 @@ export function FaceCheckInScanner({
   const teardownCamera = useCallback(() => {
     sessionIdRef.current += 1;
     loopActiveRef.current = false;
+    extractingDescriptorRef.current = false;
+    if (scanTimerRef.current !== null) {
+      window.clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     if (videoRef.current) {
@@ -138,19 +160,21 @@ export function FaceCheckInScanner({
   }, []);
 
   const submitAutomatedScan = useCallback(
-    async (embedding: number[], photoDataUrl: string) => {
+    async (embedding: number[] | null, photoDataUrl: string) => {
       if (submittingRef.current) return;
       submittingRef.current = true;
       setPhase('submitting');
-      setStatusPrompt('Verifying face embedding on server...');
+      setStatusPrompt('Verifying face match...');
 
+      const activeGeofence = geofenceRef.current;
+      const activeStaffId = staffIdRef.current;
       const livenessProof = trackerRef.current.getProof();
       teardownCamera();
 
       try {
         let activeLocation = locationRef.current;
         if (
-          geofence?.geofenceEnabled &&
+          activeGeofence?.geofenceEnabled &&
           (!activeLocation ||
             (activeLocation.capturedAtMs !== undefined &&
               Date.now() - activeLocation.capturedAtMs > 90_000))
@@ -168,16 +192,16 @@ export function FaceCheckInScanner({
           }
         }
 
-        if (geofence?.geofenceEnabled) {
-          const check = evaluateShopGeofence(geofence, activeLocation, Date.now());
+        if (activeGeofence?.geofenceEnabled) {
+          const check = evaluateShopGeofence(activeGeofence, activeLocation, Date.now());
           if (!check.allowed) {
             triggerHaptic('warning');
             setGeofenceBlockInfo({
               message:
                 check.reason ?? 'Attendance is only allowed inside the selected shop location.',
               distanceMeters: check.distanceMeters ?? null,
-              maxRadiusMeters: geofence.shopRadiusMeters,
-              shopLabel: geofence.shopLocationLabel || 'Shop Area',
+              maxRadiusMeters: activeGeofence.shopRadiusMeters,
+              shopLabel: activeGeofence.shopLocationLabel || 'Shop Area',
             });
             setPhase('outside_geofence');
             return;
@@ -190,7 +214,7 @@ export function FaceCheckInScanner({
             : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
         const capturedAtMs = Date.now();
         const queueOfflineFallback = async () => {
-          const resolvedStaffId = staffId ?? getLocalOfflineContext()?.staffId;
+          const resolvedStaffId = activeStaffId ?? getLocalOfflineContext()?.staffId;
           if (!resolvedStaffId) {
             throw new Error('Internet required for your first sign-in scan.');
           }
@@ -206,8 +230,9 @@ export function FaceCheckInScanner({
             mode: 'live_fallback',
           });
           triggerHaptic('celebrate');
-          const dist = geofence?.geofenceEnabled
-            ? (evaluateShopGeofence(geofence, activeLocation, capturedAtMs).distanceMeters ?? null)
+          const dist = activeGeofence?.geofenceEnabled
+            ? (evaluateShopGeofence(activeGeofence, activeLocation, capturedAtMs).distanceMeters ??
+              null)
             : null;
           setQueuedOfflineResult({
             capturedAtIso: new Date(capturedAtMs).toISOString(),
@@ -215,10 +240,10 @@ export function FaceCheckInScanner({
             queueCount: qRes.queueCount,
           });
           setPhase('queued_offline');
-          onSuccessComplete();
+          onSuccessCompleteRef.current();
         };
 
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if ((typeof navigator !== 'undefined' && !navigator.onLine) || !embedding) {
           await queueOfflineFallback();
           return;
         }
@@ -263,7 +288,7 @@ export function FaceCheckInScanner({
             waitingForHandover: Boolean(payload.waitingForHandover),
           });
           setPhase('success');
-          onSuccessComplete();
+          onSuccessCompleteRef.current();
           return;
         }
 
@@ -273,8 +298,8 @@ export function FaceCheckInScanner({
             message: payload.error ?? 'You must be inside the shop area to submit attendance.',
             distanceMeters:
               typeof payload.distanceMeters === 'number' ? payload.distanceMeters : null,
-            maxRadiusMeters: payload.maxRadiusMeters ?? geofence?.shopRadiusMeters ?? 50,
-            shopLabel: geofence?.shopLocationLabel || 'Shop Area',
+            maxRadiusMeters: payload.maxRadiusMeters ?? activeGeofence?.shopRadiusMeters ?? 50,
+            shopLabel: activeGeofence?.shopLocationLabel || 'Shop Area',
           });
           setPhase('outside_geofence');
           return;
@@ -306,14 +331,16 @@ export function FaceCheckInScanner({
         submittingRef.current = false;
       }
     },
-    [geofence, onSuccessComplete, staffId, teardownCamera],
+    [teardownCamera],
   );
 
   const startScannerSession = useCallback(async () => {
     teardownCamera();
     const activeSession = sessionIdRef.current;
+    const activeGeofence = geofenceRef.current;
     trackerRef.current.reset();
     submittingRef.current = false;
+    extractingDescriptorRef.current = false;
     locationRef.current = null;
     locationPromiseRef.current = null;
 
@@ -329,17 +356,20 @@ export function FaceCheckInScanner({
     setFaceDetected(false);
     setBlinkOk(false);
     setTurnOk(false);
-    setLivenessProgress(12);
-    setStatusPrompt('Opening front camera & warming biometric models...');
+    setLivenessProgress(18);
+    setStatusPrompt('Opening front camera...');
 
-    if (geofence?.geofenceEnabled) {
-      if (geofence.shopLatitude === null || geofence.shopLongitude === null) {
+    // Ensure full recognition net downloads in background without blocking camera preview.
+    preloadFaceModels();
+
+    if (activeGeofence?.geofenceEnabled) {
+      if (activeGeofence.shopLatitude === null || activeGeofence.shopLongitude === null) {
         setGeofenceBlockInfo({
           message:
             'Shop Owner has not pinned the shop location on the map yet. Check-in is locked until shop coordinates are set.',
           distanceMeters: null,
-          maxRadiusMeters: geofence.shopRadiusMeters,
-          shopLabel: geofence.shopLocationLabel || 'Shop Area',
+          maxRadiusMeters: activeGeofence.shopRadiusMeters,
+          shopLabel: activeGeofence.shopLocationLabel || 'Shop Area',
         });
         setPhase('outside_geofence');
         return;
@@ -352,7 +382,8 @@ export function FaceCheckInScanner({
       locPromise
         .then((livePos) => {
           if (sessionIdRef.current !== activeSession || submittingRef.current) return;
-          const check = evaluateShopGeofence(geofence, livePos, Date.now());
+          const currentGeo = geofenceRef.current ?? activeGeofence;
+          const check = evaluateShopGeofence(currentGeo, livePos, Date.now());
           if (!check.allowed) {
             teardownCamera();
             triggerHaptic('warning');
@@ -360,8 +391,8 @@ export function FaceCheckInScanner({
               message:
                 check.reason ?? 'Outside shop zone. Attendance is only allowed inside the shop.',
               distanceMeters: check.distanceMeters ?? null,
-              maxRadiusMeters: geofence.shopRadiusMeters,
-              shopLabel: geofence.shopLocationLabel || 'Shop Area',
+              maxRadiusMeters: currentGeo.shopRadiusMeters,
+              shopLabel: currentGeo.shopLocationLabel || 'Shop Area',
             });
             setPhase('outside_geofence');
             return;
@@ -371,44 +402,79 @@ export function FaceCheckInScanner({
           locationPromiseRef.current = null;
           setGeofenceVerified(true);
           setGeofenceStatusText(
-            `Shop Zone Verified · ${Math.round(check.distanceMeters ?? 0)}m (Max ${geofence.shopRadiusMeters}m)`,
+            `Shop Zone Verified · ${Math.round(check.distanceMeters ?? 0)}m (Max ${currentGeo.shopRadiusMeters}m)`,
           );
         })
         .catch((err) => {
           if (sessionIdRef.current !== activeSession || submittingRef.current) return;
-          teardownCamera();
-          setLocationError(mapLocationError(err));
-          setPhase('location_error');
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          locationPromiseRef.current = null;
+          if (/PERMISSION_DENIED|MOCK_LOCATION|UNSUPPORTED|denied/i.test(msg)) {
+            teardownCamera();
+            setLocationError(mapLocationError(err));
+            setPhase('location_error');
+            return;
+          }
+          // Transient indoor GPS timeout should never interrupt an active face camera; re-acquired on submit.
+          setGeofenceStatusText('GPS signal weak · will retry on check-in');
         });
     }
 
     try {
-      const [stream] = await Promise.all([requestFrontCameraStream(), loadFaceModels()]);
+      const [stream] = await Promise.all([requestFrontCameraStream(), loadFastDetectorModels()]);
       if (sessionIdRef.current !== activeSession) {
         stopMediaStream(stream);
         return;
       }
       streamRef.current = stream;
 
-      if (!videoRef.current) return;
-      videoRef.current.srcObject = stream;
-      await videoRef.current.play();
+      const video = videoRef.current;
+      if (!video) return;
+      video.srcObject = stream;
+      await video.play();
+
+      // Wait briefly until first real video frame dimensions arrive (critical on Android WebView).
+      if (video.readyState < 2 || video.videoWidth === 0) {
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            video.removeEventListener('loadeddata', finish);
+            window.clearTimeout(fallbackTimer);
+            resolve();
+          };
+          const fallbackTimer = window.setTimeout(finish, 900);
+          video.addEventListener('loadeddata', finish, { once: true });
+        });
+      }
+
+      if (sessionIdRef.current !== activeSession) {
+        return;
+      }
 
       setPhase('scanning');
-      setStatusPrompt('Position your face in the ring and blink naturally');
+      setStatusPrompt('Look naturally at the camera');
       loopActiveRef.current = true;
 
       const scanTick = async () => {
-        if (!loopActiveRef.current || submittingRef.current || !videoRef.current) return;
+        if (
+          !loopActiveRef.current ||
+          submittingRef.current ||
+          extractingDescriptorRef.current ||
+          !videoRef.current
+        ) {
+          return;
+        }
 
         try {
-          const detected = await detectFaceFromVideo(videoRef.current);
+          const detected = await detectFastFaceFrame(videoRef.current);
           if (!loopActiveRef.current || submittingRef.current) return;
 
           if (!detected) {
             setFaceDetected(false);
             setStatusPrompt('Center your face inside the glowing ring');
-            setLivenessProgress((prev) => Math.max(15, prev - 4));
+            setLivenessProgress((prev) => Math.max(18, prev - 3));
           } else {
             setFaceDetected(true);
             const liveness = trackerRef.current.update(detected.pose);
@@ -417,35 +483,66 @@ export function FaceCheckInScanner({
             setLivenessProgress(liveness.progress);
             setStatusPrompt(liveness.prompt);
 
-            if (liveness.passed && detected.detectionScore >= 0.52 && videoRef.current) {
-              const photoDataUrl = captureVideoFrameAsJpeg(videoRef.current);
-              await submitAutomatedScan(detected.embedding, photoDataUrl);
-              return;
+            if (liveness.passed && detected.detectionScore >= 0.42 && videoRef.current) {
+              extractingDescriptorRef.current = true;
+              loopActiveRef.current = false;
+
+              const snapshotCanvas = captureVideoFrameCanvas(videoRef.current, 560);
+              const photoDataUrl = canvasToJpegDataUrl(snapshotCanvas, 0.84);
+              setLivenessProgress(100);
+              setStatusPrompt('Face locked — capturing superfast!');
+
+              let extractedEmbedding: number[] | null = null;
+              try {
+                const sample = await extractFaceDescriptorFromInput(snapshotCanvas);
+                if (sample) {
+                  extractedEmbedding = sample.embedding;
+                }
+              } catch {
+                // Handled smoothly below: retry if online, or queue offline fallback.
+              }
+
+              if (sessionIdRef.current !== activeSession) return;
+
+              if (extractedEmbedding) {
+                await submitAutomatedScan(extractedEmbedding, photoDataUrl);
+                return;
+              }
+
+              if (typeof navigator !== 'undefined' && !navigator.onLine) {
+                await submitAutomatedScan(null, photoDataUrl);
+                return;
+              }
+
+              // Motion blur or edge crop on locked frame: resume instant tracking immediately.
+              extractingDescriptorRef.current = false;
+              loopActiveRef.current = true;
             }
           }
         } catch {
+          extractingDescriptorRef.current = false;
           // Skip transient video frame glitch and continue polling
         }
 
-        if (loopActiveRef.current && !submittingRef.current) {
-          window.setTimeout(scanTick, 170);
+        if (loopActiveRef.current && !submittingRef.current && !extractingDescriptorRef.current) {
+          scanTimerRef.current = window.setTimeout(scanTick, 25);
         }
       };
 
-      window.setTimeout(scanTick, 220);
+      scanTimerRef.current = window.setTimeout(scanTick, 40);
     } catch (err) {
       teardownCamera();
       setCameraError(mapCameraError(err));
       setPhase('camera_error');
     }
-  }, [geofence, submitAutomatedScan, teardownCamera]);
+  }, [submitAutomatedScan, teardownCamera]);
 
   useEffect(() => {
     if (!open) {
       teardownCamera();
       return;
     }
-    startScannerSession();
+    void startScannerSession();
     return () => {
       teardownCamera();
     };
@@ -601,7 +698,7 @@ export function FaceCheckInScanner({
                   variant={blinkOk || turnOk ? 'approved' : 'waiting'}
                   icon={<Eye className="h-3 w-3" />}
                 >
-                  {blinkOk ? 'Blink Verified' : turnOk ? 'Motion Verified' : 'Blink / Slight Turn'}
+                  {blinkOk ? 'Blink Verified' : turnOk ? 'Motion Verified' : 'Fast Auto-Lock'}
                 </Badge>
                 {geofenceStatusText && (
                   <Badge

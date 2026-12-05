@@ -15,7 +15,9 @@ export {
   type StoredFaceEnrollment,
 } from './biometrics';
 export {
+  canvasToJpegDataUrl,
   captureVideoFrameAsJpeg,
+  captureVideoFrameCanvas,
   mapCameraError,
   requestFrontCameraStream,
   stopMediaStream,

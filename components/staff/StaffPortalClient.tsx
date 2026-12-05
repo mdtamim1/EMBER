@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatInTimeZone } from 'date-fns-tz';
 import {
@@ -41,6 +41,7 @@ import {
   GlowButton,
   useToast,
 } from '@/components/ui';
+import { preloadFaceModels } from '@/features/attendance/face-engine';
 import { computeColleagueBalances, computeStaffDutyHours } from '@/features/ledger';
 import { buildMonthlyAccountingReport } from '@/features/reports';
 import { formatBdt } from '@/features/settlement';
@@ -242,6 +243,13 @@ export function StaffPortalClient({
   const [syncingOffline, setSyncingOffline] = useState(false);
   const [dismissedLocalAlarms, setDismissedLocalAlarms] = useState<string[]>([]);
   const seenNotifIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      preloadFaceModels();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const handleNativeBack = (event: Event) => {
@@ -587,14 +595,17 @@ export function StaffPortalClient({
     setCoverModalOpen(true);
   };
 
+  const handleCloseScanner = useCallback(() => setScannerOpen(false), []);
+  const handleScannerSuccess = useCallback(() => router.refresh(), [router]);
+
   return (
     <>
       <FaceCheckInScanner
         open={scannerOpen}
         staffId={userId}
         geofence={shopGeofence}
-        onClose={() => setScannerOpen(false)}
-        onSuccessComplete={() => router.refresh()}
+        onClose={handleCloseScanner}
+        onSuccessComplete={handleScannerSuccess}
       />
 
       <RequestCoverModal

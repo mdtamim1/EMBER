@@ -30,6 +30,7 @@ const checkInSchema = z.object({
   livenessProof: z.object({
     blinkDetected: z.boolean(),
     headTurnDetected: z.boolean(),
+    microMotionDetected: z.boolean().optional(),
     motionVariance: z.number().min(0),
     sampleFrames: z.number().int().min(1),
     durationMs: z.number().min(0),
@@ -313,11 +314,15 @@ export async function POST(request: Request) {
     }
   }
 
-  // 3. Server-side liveness verification
+  // 3. Server-side liveness verification (supports fast blink/head-turn and natural 3D micro-motion)
+  const hasExplicitChallenge = livenessProof.blinkDetected || livenessProof.headTurnDetected;
+  const hasMicroMotion =
+    Boolean(livenessProof.microMotionDetected) && livenessProof.motionVariance >= 0.2;
   const livenessValid =
-    (livenessProof.blinkDetected || livenessProof.headTurnDetected) &&
-    livenessProof.motionVariance >= 1.0 &&
-    livenessProof.sampleFrames >= 5;
+    livenessProof.sampleFrames >= 4 &&
+    ((hasExplicitChallenge &&
+      (livenessProof.motionVariance >= 0.15 || livenessProof.sampleFrames >= 5)) ||
+      hasMicroMotion);
 
   if (!livenessValid) {
     await admin.from('face_scan_attempts').insert({

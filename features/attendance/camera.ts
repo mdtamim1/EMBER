@@ -19,8 +19,9 @@ export async function requestFrontCameraStream(): Promise<MediaStream> {
     {
       video: {
         facingMode: { ideal: 'user' },
-        width: { ideal: 720 },
-        height: { ideal: 960 },
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        frameRate: { ideal: 30, min: 15 },
       },
       audio: false,
     },
@@ -126,11 +127,10 @@ export function mapCameraError(err: unknown): CameraErrorInfo {
   };
 }
 
-export function captureVideoFrameAsJpeg(
+export function captureVideoFrameCanvas(
   video: HTMLVideoElement,
   maxDimension = 640,
-  quality = 0.84,
-): string {
+): HTMLCanvasElement {
   const width = video.videoWidth || 640;
   const height = video.videoHeight || 480;
   const scale = Math.min(1, maxDimension / Math.max(width, height));
@@ -147,5 +147,18 @@ export function captureVideoFrameAsJpeg(
   }
 
   ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+  return canvas;
+}
+
+export function canvasToJpegDataUrl(canvas: HTMLCanvasElement, quality = 0.84): string {
   return canvas.toDataURL('image/jpeg', quality);
+}
+
+export function captureVideoFrameAsJpeg(
+  video: HTMLVideoElement,
+  maxDimension = 640,
+  quality = 0.84,
+): string {
+  const canvas = captureVideoFrameCanvas(video, maxDimension);
+  return canvasToJpegDataUrl(canvas, quality);
 }

@@ -15,7 +15,12 @@ import {
   type FaceAngle,
   type FaceAngleSample,
 } from '@/features/attendance';
-import { detectFaceFromVideo, loadFaceModels } from '@/features/attendance/face-engine';
+import {
+  detectFastFaceFrame,
+  extractFaceDescriptorFromInput,
+  loadFastDetectorModels,
+  preloadFaceModels,
+} from '@/features/attendance/face-engine';
 import { cn } from '@/lib/utils';
 
 interface FaceEnrollmentCaptureProps {
@@ -33,12 +38,19 @@ export function FaceEnrollmentCapture({
   onComplete,
 }: FaceEnrollmentCaptureProps) {
   const { pushToast } = useToast();
+  const onCompleteRef = useRef(onComplete);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const scanTimerRef = useRef<number | null>(null);
   const activeRef = useRef(false);
+  const extractingRef = useRef(false);
   const steadyFramesRef = useRef(0);
   const samplesRef = useRef<FaceAngleSample[]>([]);
   const centerPhotoRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   const [stepIdx, setStepIdx] = useState(0);
   const [capturing, setCapturing] = useState(false);
@@ -47,6 +59,11 @@ export function FaceEnrollmentCapture({
 
   const stopCamera = useCallback(() => {
     activeRef.current = false;
+    extractingRef.current = false;
+    if (scanTimerRef.current !== null) {
+      window.clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     if (videoRef.current) {
@@ -68,12 +85,12 @@ export function FaceEnrollmentCapture({
 
       if (nextSamples.length >= FACE_ANGLES.length) {
         stopCamera();
-        void onComplete(nextSamples, centerPhotoRef.current);
+        void onCompleteRef.current(nextSamples, centerPhotoRef.current);
       } else {
         setStepIdx(nextSamples.length);
       }
     },
-    [onComplete, stopCamera],
+    [stopCamera],
   );
 
   const startEnrollmentCamera = useCallback(async () => {
@@ -81,12 +98,15 @@ export function FaceEnrollmentCapture({
     samplesRef.current = [];
     centerPhotoRef.current = undefined;
     steadyFramesRef.current = 0;
+    extractingRef.current = false;
     setStepIdx(0);
     setCamError(null);
     setCapturing(true);
 
+    preloadFaceModels();
+
     try {
-      const [stream] = await Promise.all([requestFrontCameraStream(), loadFaceModels()]);
+      const [stream] = await Promise.all([requestFrontCameraStream(), loadFastDetectorModels()]);
       streamRef.current = stream;
 
       if (!videoRef.current) return;
@@ -95,21 +115,26 @@ export function FaceEnrollmentCapture({
 
       activeRef.current = true;
       const tick = async () => {
-        if (!activeRef.current || !videoRef.current) return;
+        if (!activeRef.current || extractingRef.current || !videoRef.current) return;
 
         const targetAngle = FACE_ANGLES[samplesRef.current.length];
         if (!targetAngle) return;
 
         try {
-          const detected = await detectFaceFromVideo(videoRef.current);
+          const detected = await detectFastFaceFrame(videoRef.current);
           if (!activeRef.current) return;
 
-          if (detected && detected.detectionScore >= 0.5) {
+          if (detected && detected.detectionScore >= 0.42) {
             setFaceReady(true);
             if (matchesTargetAngle(detected.pose, targetAngle)) {
               steadyFramesRef.current += 1;
               if (steadyFramesRef.current >= 2 && videoRef.current) {
-                recordSample(targetAngle, detected.embedding, videoRef.current);
+                extractingRef.current = true;
+                const sample = await extractFaceDescriptorFromInput(videoRef.current);
+                extractingRef.current = false;
+                if (sample && activeRef.current && videoRef.current) {
+                  recordSample(targetAngle, sample.embedding, videoRef.current);
+                }
               }
             } else {
               steadyFramesRef.current = 0;
@@ -119,15 +144,16 @@ export function FaceEnrollmentCapture({
             steadyFramesRef.current = 0;
           }
         } catch {
+          extractingRef.current = false;
           // Skip transient frame read issue
         }
 
         if (activeRef.current && samplesRef.current.length < FACE_ANGLES.length) {
-          window.setTimeout(tick, 210);
+          scanTimerRef.current = window.setTimeout(tick, 45);
         }
       };
 
-      window.setTimeout(tick, 260);
+      scanTimerRef.current = window.setTimeout(tick, 80);
     } catch (err) {
       stopCamera();
       setCamError(mapCameraError(err));
@@ -154,7 +180,7 @@ export function FaceEnrollmentCapture({
     if (!videoRef.current) return;
     const targetAngle = FACE_ANGLES[samplesRef.current.length];
     if (!targetAngle) return;
-    const detected = await detectFaceFromVideo(videoRef.current);
+    const detected = await extractFaceDescriptorFromInput(videoRef.current);
     if (!detected) {
       pushToast({
         title: 'No face detected',

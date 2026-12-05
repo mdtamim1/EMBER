@@ -120,4 +120,103 @@ describe('Liveness EAR blink & head-turn tracker', () => {
     expect(finalSnap.blinkDetected).toBe(true);
     expect(finalSnap.passed).toBe(true);
   });
+
+  it('unlocks superfast on live 3D micro-motion and steady blinks while blocking wobbled flat photos', () => {
+    // 1. Hand-wobbled flat photo: center moves, but EAR / yaw / pitch stay flat -> blocked
+    const flatWobbleTracker = new LivenessTracker();
+    let wobbleSnap = flatWobbleTracker.update(
+      {
+        yawRatio: 0.01,
+        pitchRatio: 0.38,
+        leftEar: 0.31,
+        rightEar: 0.31,
+        avgEar: 0.31,
+        centerX: 200,
+        centerY: 200,
+      },
+      1000,
+    );
+    for (let i = 1; i <= 6; i += 1) {
+      wobbleSnap = flatWobbleTracker.update(
+        {
+          yawRatio: 0.012,
+          pitchRatio: 0.382,
+          leftEar: 0.31,
+          rightEar: 0.31,
+          avgEar: 0.31,
+          centerX: 200 + i * 2,
+          centerY: 200 + (i % 2),
+        },
+        1000 + i * 60,
+      );
+      expect(wobbleSnap.passed).toBe(false);
+    }
+
+    // 2. Superfast live human natural look (~240ms across 5 high-FPS frames)
+    const fastTracker = new LivenessTracker();
+    const fastFrames = [
+      { yawRatio: 0.01, pitchRatio: 0.38, avgEar: 0.31, centerX: 200, centerY: 200, t: 1000 },
+      { yawRatio: 0.025, pitchRatio: 0.385, avgEar: 0.3, centerX: 200.6, centerY: 200.2, t: 1055 },
+      { yawRatio: 0.045, pitchRatio: 0.39, avgEar: 0.282, centerX: 201.3, centerY: 200.5, t: 1110 },
+      {
+        yawRatio: 0.062,
+        pitchRatio: 0.395,
+        avgEar: 0.295,
+        centerX: 201.8,
+        centerY: 200.8,
+        t: 1170,
+      },
+      {
+        yawRatio: 0.072,
+        pitchRatio: 0.392,
+        avgEar: 0.312,
+        centerX: 202.4,
+        centerY: 201.0,
+        t: 1225,
+      },
+    ];
+    let fastSnap;
+    for (const f of fastFrames) {
+      fastSnap = fastTracker.update(
+        {
+          yawRatio: f.yawRatio,
+          pitchRatio: f.pitchRatio,
+          leftEar: f.avgEar,
+          rightEar: f.avgEar,
+          avgEar: f.avgEar,
+          centerX: f.centerX,
+          centerY: f.centerY,
+        },
+        f.t,
+      );
+    }
+    expect(fastSnap?.passed).toBe(true);
+    expect(fastTracker.getProof(1225).microMotionDetected).toBe(true);
+
+    // 3. Steady desk stand blink (very low XY center drift) still passes cleanly
+    const standTracker = new LivenessTracker();
+    const standFrames = [
+      { avgEar: 0.29, t: 1000 },
+      { avgEar: 0.21, t: 1060 },
+      { avgEar: 0.28, t: 1120 },
+      { avgEar: 0.29, t: 1180 },
+    ];
+    let standSnap;
+    for (const f of standFrames) {
+      standSnap = standTracker.update(
+        {
+          yawRatio: 0.01,
+          pitchRatio: 0.38,
+          leftEar: f.avgEar,
+          rightEar: f.avgEar,
+          avgEar: f.avgEar,
+          centerX: 200,
+          centerY: 200,
+        },
+        f.t,
+      );
+    }
+    expect(standSnap?.blinkDetected).toBe(true);
+    expect(standSnap?.passed).toBe(true);
+  });
 });

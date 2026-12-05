@@ -20,64 +20,32 @@ export interface LocationErrorInfo {
   tips: string[];
 }
 
-export async function getCurrentDevicePosition(): Promise<DeviceCheckInLocation> {
-  if (typeof window === 'undefined') {
-    throw new Error('Location services require an active device.');
+const LOCATION_CACHE_TTL_MS = 25_000;
+let cachedDevicePosition: DeviceCheckInLocation | null = null;
+
+async function assertNativeLocationNotMocked(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('EmberLocationSecurity')) {
+    return;
   }
-
-  if (Capacitor.isNativePlatform()) {
-    let status = await Geolocation.checkPermissions();
-
-    const hasFine = status.location === 'granted';
-    const hasCoarse = status.coarseLocation === 'granted';
-
-    if (!hasFine && !hasCoarse) {
-      if (status.location === 'denied' && status.coarseLocation === 'denied') {
-        throw new Error('PERMISSION_DENIED: Location permission was denied.');
-      }
-      status = await Geolocation.requestPermissions();
-      if (status.location !== 'granted' && status.coarseLocation !== 'granted') {
-        throw new Error('PERMISSION_DENIED: Location permission was denied.');
-      }
-    }
-
-    // Use high accuracy only when Precise location is granted; otherwise coarse avoids repeat OS prompts
-    const useHighAccuracy = status.location === 'granted';
-    const pos = await Geolocation.getCurrentPosition({
-      enableHighAccuracy: useHighAccuracy,
-      timeout: 12000,
-      maximumAge: 15000,
-    });
-
-    let isMockDetected = false;
-    if (Capacitor.isPluginAvailable('EmberLocationSecurity')) {
-      try {
-        const mockCheck = await EmberLocationSecurity.checkMockLocation();
-        isMockDetected = Boolean(mockCheck?.isMock);
-      } catch {
-        // Ignore bridge unavailability on older cached shells
-      }
-    }
-
-    if (isMockDetected) {
-      throw new Error(
-        'MOCK_LOCATION_DETECTED: Fake GPS / Mock Location apps cannot be used for shop attendance.',
-      );
-    }
-
-    return {
-      latitude: pos.coords.latitude,
-      longitude: pos.coords.longitude,
-      accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined,
-      capturedAtMs: Date.now(),
-      isMock: false,
-    };
+  let isMockDetected = false;
+  try {
+    const mockCheck = await EmberLocationSecurity.checkMockLocation();
+    isMockDetected = Boolean(mockCheck?.isMock);
+  } catch {
+    // Ignore bridge unavailability on older cached shells
   }
-
-  if (!('geolocation' in navigator)) {
-    throw new Error('UNSUPPORTED: GPS geolocation is unavailable on this device.');
+  if (isMockDetected) {
+    throw new Error(
+      'MOCK_LOCATION_DETECTED: Fake GPS / Mock Location apps cannot be used for shop attendance.',
+    );
   }
+}
 
+function getBrowserPositionOnce(
+  enableHighAccuracy: boolean,
+  timeout: number,
+  maximumAge: number,
+): Promise<DeviceCheckInLocation> {
   return new Promise<DeviceCheckInLocation>((resolve, reject) => {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -98,12 +66,98 @@ export async function getCurrentDevicePosition(): Promise<DeviceCheckInLocation>
         }
       },
       {
-        enableHighAccuracy: true,
-        timeout: 12000,
-        maximumAge: 15000,
+        enableHighAccuracy,
+        timeout,
+        maximumAge,
       },
     );
   });
+}
+
+export async function getCurrentDevicePosition(): Promise<DeviceCheckInLocation> {
+  if (typeof window === 'undefined') {
+    throw new Error('Location services require an active device.');
+  }
+
+  if (
+    cachedDevicePosition &&
+    cachedDevicePosition.capturedAtMs !== undefined &&
+    Date.now() - cachedDevicePosition.capturedAtMs <= LOCATION_CACHE_TTL_MS
+  ) {
+    await assertNativeLocationNotMocked();
+    return {
+      ...cachedDevicePosition,
+      capturedAtMs: Date.now(),
+    };
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    let status = await Geolocation.checkPermissions();
+
+    const hasFine = status.location === 'granted';
+    const hasCoarse = status.coarseLocation === 'granted';
+
+    if (!hasFine && !hasCoarse) {
+      if (status.location === 'denied' && status.coarseLocation === 'denied') {
+        throw new Error('PERMISSION_DENIED: Location permission was denied.');
+      }
+      status = await Geolocation.requestPermissions();
+      if (status.location !== 'granted' && status.coarseLocation !== 'granted') {
+        throw new Error('PERMISSION_DENIED: Location permission was denied.');
+      }
+    }
+
+    // Try fast fine GPS first when granted; fall back indoors to fused network location on timeout.
+    const useHighAccuracy = status.location === 'granted';
+    let pos;
+    try {
+      pos = await Geolocation.getCurrentPosition({
+        enableHighAccuracy: useHighAccuracy,
+        timeout: 6500,
+        maximumAge: 25000,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (!useHighAccuracy || /PERMISSION_DENIED|denied/i.test(msg)) {
+        throw err;
+      }
+      pos = await Geolocation.getCurrentPosition({
+        enableHighAccuracy: false,
+        timeout: 6500,
+        maximumAge: 60000,
+      });
+    }
+
+    await assertNativeLocationNotMocked();
+
+    const resolved: DeviceCheckInLocation = {
+      latitude: pos.coords.latitude,
+      longitude: pos.coords.longitude,
+      accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined,
+      capturedAtMs: Date.now(),
+      isMock: false,
+    };
+    cachedDevicePosition = resolved;
+    return resolved;
+  }
+
+  if (!('geolocation' in navigator)) {
+    throw new Error('UNSUPPORTED: GPS geolocation is unavailable on this device.');
+  }
+
+  let resolved: DeviceCheckInLocation;
+  try {
+    resolved = await getBrowserPositionOnce(true, 6500, 25000);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (/PERMISSION_DENIED/i.test(msg)) {
+      throw err;
+    }
+    resolved = await getBrowserPositionOnce(false, 6500, 60000);
+  }
+
+  cachedDevicePosition = resolved;
+  return resolved;
 }
 
 export function mapLocationError(err: unknown): LocationErrorInfo {

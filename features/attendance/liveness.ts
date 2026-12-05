@@ -29,6 +29,7 @@ export interface LivenessSnapshot {
 export interface LivenessProofPayload {
   blinkDetected: boolean;
   headTurnDetected: boolean;
+  microMotionDetected?: boolean;
   motionVariance: number;
   sampleFrames: number;
   durationMs: number;
@@ -127,11 +128,15 @@ export class LivenessTracker {
   private frames = 0;
   private openEarBaseline = 0;
   private minEarSeen = 1;
+  private maxEarSeen = 0;
   private sawBlinkDip = false;
   private blinkDetected = false;
   private minYaw = 1;
   private maxYaw = -1;
+  private minPitch = 1;
+  private maxPitch = -1;
   private headTurnDetected = false;
+  private microMotionDetected = false;
   private centers: Point2D[] = [];
 
   reset() {
@@ -139,11 +144,15 @@ export class LivenessTracker {
     this.frames = 0;
     this.openEarBaseline = 0;
     this.minEarSeen = 1;
+    this.maxEarSeen = 0;
     this.sawBlinkDip = false;
     this.blinkDetected = false;
     this.minYaw = 1;
     this.maxYaw = -1;
+    this.minPitch = 1;
+    this.maxPitch = -1;
     this.headTurnDetected = false;
+    this.microMotionDetected = false;
     this.centers = [];
   }
 
@@ -159,43 +168,68 @@ export class LivenessTracker {
 
     // Track rolling open-eye baseline
     if (this.openEarBaseline === 0) {
-      this.openEarBaseline = Math.max(0.22, pose.avgEar);
+      this.openEarBaseline = Math.max(0.2, pose.avgEar);
     } else if (pose.avgEar > this.openEarBaseline * 0.9) {
       this.openEarBaseline = this.openEarBaseline * 0.8 + pose.avgEar * 0.2;
     }
 
     this.minEarSeen = Math.min(this.minEarSeen, pose.avgEar);
-    const dipThreshold = Math.min(0.22, this.openEarBaseline * 0.78);
-    if (pose.avgEar <= dipThreshold) {
+    this.maxEarSeen = Math.max(this.maxEarSeen, pose.avgEar);
+    const dipThreshold = Math.min(0.25, Math.max(0.17, this.openEarBaseline * 0.84));
+    if (
+      pose.avgEar <= dipThreshold ||
+      (this.frames >= 2 && this.maxEarSeen - pose.avgEar >= 0.045)
+    ) {
       this.sawBlinkDip = true;
-    } else if (this.sawBlinkDip && pose.avgEar >= this.openEarBaseline * 0.88) {
+    } else if (
+      this.sawBlinkDip &&
+      (pose.avgEar >= this.openEarBaseline * 0.86 || pose.avgEar - this.minEarSeen >= 0.025)
+    ) {
       this.blinkDetected = true;
     }
 
-    // Track head turn excursion
+    // Track natural head turn / nod excursion
     this.minYaw = Math.min(this.minYaw, pose.yawRatio);
     this.maxYaw = Math.max(this.maxYaw, pose.yawRatio);
-    if (this.maxYaw - this.minYaw >= 0.22) {
+    this.minPitch = Math.min(this.minPitch, pose.pitchRatio);
+    this.maxPitch = Math.max(this.maxPitch, pose.pitchRatio);
+    const yawExcursion = Math.max(0, this.maxYaw - this.minYaw);
+    const pitchExcursion = Math.max(0, this.maxPitch - this.minPitch);
+    const earExcursion = Math.max(0, this.maxEarSeen - this.minEarSeen);
+
+    if (yawExcursion >= 0.12 || pitchExcursion >= 0.08) {
       this.headTurnDetected = true;
     }
 
     const motionVariance = this.computeMotionSpread();
-    const motionDetected = this.frames >= 4 && motionVariance >= 1.2;
     const durationMs = Math.max(0, nowMs - this.startedAt);
-    const challengePassed = this.blinkDetected || this.headTurnDetected;
-    const passed = challengePassed && motionDetected && this.frames >= 5;
+    const has3DFacialDynamic =
+      earExcursion >= 0.022 || yawExcursion >= 0.05 || pitchExcursion >= 0.04;
 
-    let progress = 20;
-    if (this.frames >= 3) progress = 42;
-    if (motionDetected) progress = 62;
-    if (challengePassed) progress = 92;
+    if (this.frames >= 4 && durationMs >= 160 && motionVariance >= 0.22 && has3DFacialDynamic) {
+      this.microMotionDetected = true;
+    }
+
+    const motionDetected =
+      this.frames >= 3 &&
+      (motionVariance >= 0.22 ||
+        earExcursion >= 0.04 ||
+        yawExcursion >= 0.12 ||
+        pitchExcursion >= 0.08);
+    const challengePassed = this.blinkDetected || this.headTurnDetected || this.microMotionDetected;
+    const passed = challengePassed && motionDetected && this.frames >= 4;
+
+    let progress = 28;
+    if (this.frames >= 2) progress = 52;
+    if (motionDetected) progress = 76;
+    if (challengePassed) progress = 94;
     if (passed) progress = 100;
 
     const prompt = passed
-      ? 'Liveness verified — capturing crisp frame'
+      ? 'Face locked — submitting superfast!'
       : challengePassed
-        ? 'Hold steady for biometric capture...'
-        : 'Blink naturally or turn head slightly';
+        ? 'Locking crisp biometric frame...'
+        : 'Look naturally at the camera';
 
     return {
       passed,
@@ -213,6 +247,7 @@ export class LivenessTracker {
     return {
       blinkDetected: this.blinkDetected,
       headTurnDetected: this.headTurnDetected,
+      microMotionDetected: this.microMotionDetected,
       motionVariance: Number(this.computeMotionSpread().toFixed(3)),
       sampleFrames: this.frames,
       durationMs: this.startedAt > 0 ? Math.max(0, nowMs - this.startedAt) : 0,

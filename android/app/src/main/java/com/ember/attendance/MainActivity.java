@@ -32,10 +32,12 @@ import java.util.Locale;
 public class MainActivity extends BridgeActivity {
 
     private static final int REQUEST_EMBER_PERMISSIONS = 1001;
+    private static final int REQUEST_EMBER_WEB_PERMISSIONS = 1002;
     private static final String PREFS_NAME = "ember_app_prefs";
     private static final String KEY_INITIAL_PERMS_ASKED = "initial_permissions_asked_v1";
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private PermissionRequest pendingWebPermissionRequest;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
@@ -52,6 +54,14 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (pendingWebPermissionRequest != null) {
+            try {
+                pendingWebPermissionRequest.deny();
+            } catch (Throwable ignored) {
+                // Ignore if already settled
+            }
+            pendingWebPermissionRequest = null;
+        }
         unregisterNetworkRestoreMonitor();
         super.onDestroy();
     }
@@ -122,6 +132,32 @@ public class MainActivity extends BridgeActivity {
                     return;
                 }
 
+                List<String> missingRuntime = new ArrayList<>();
+                if (!hasCamera) {
+                    missingRuntime.add(Manifest.permission.CAMERA);
+                }
+                if (!hasAudio) {
+                    missingRuntime.add(Manifest.permission.RECORD_AUDIO);
+                }
+                if (!missingRuntime.isEmpty()) {
+                    runOnUiThread(() -> {
+                        if (pendingWebPermissionRequest != null && pendingWebPermissionRequest != request) {
+                            try {
+                                pendingWebPermissionRequest.deny();
+                            } catch (Throwable ignored) {
+                                // Ignore stale request
+                            }
+                        }
+                        pendingWebPermissionRequest = request;
+                        ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            missingRuntime.toArray(new String[0]),
+                            REQUEST_EMBER_WEB_PERMISSIONS
+                        );
+                    });
+                    return;
+                }
+
                 super.onPermissionRequest(request);
             }
 
@@ -187,6 +223,37 @@ public class MainActivity extends BridgeActivity {
                 REQUEST_EMBER_PERMISSIONS
             );
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+        int requestCode,
+        String[] permissions,
+        int[] grantResults
+    ) {
+        if (requestCode == REQUEST_EMBER_WEB_PERMISSIONS && pendingWebPermissionRequest != null) {
+            PermissionRequest webRequest = pendingWebPermissionRequest;
+            pendingWebPermissionRequest = null;
+
+            List<String> requested = Arrays.asList(webRequest.getResources());
+            boolean needsVideo = requested.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+            boolean needsAudio = requested.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+
+            boolean hasCamera = !needsVideo
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                    == PackageManager.PERMISSION_GRANTED;
+            boolean hasAudio = !needsAudio
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED;
+
+            if (hasCamera && hasAudio) {
+                webRequest.grant(webRequest.getResources());
+            } else {
+                webRequest.deny();
+            }
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     private boolean isTrustedOrigin(Uri origin) {
